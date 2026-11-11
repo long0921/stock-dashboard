@@ -760,18 +760,19 @@
     const items = [
       { code: 'hf_GC', name: 'COMEX黄金' },
       { code: 'hf_SI', name: 'COMEX白银' },
-      { code: 'hf_CL', name: 'WTI原油' },
-      { code: 'whUDI', name: '美元指数' },
-      { code: 'whUSDCNH', name: '美元/离岸人民币' }
+      { code: 'hf_CL', name: 'WTI原油' }
     ];
-    const codes = items.map((i) => i.code).join(',');
+    const codes = items.map((i) => i.code);
     try {
-      const res = await loadTxVar(CFG.endpoints.txQuote + '?s=' + codes, 6000);
+      const raw = await loadScriptVars(CFG.endpoints.txQuote + codes.join(','), codes, 6000);
       const out = items.map((i) => {
-        const d = res.data && res.data[i.code];
+        const d = raw[i.code];
         if (!d) return null;
-        const parts = String(d).split('~');
-        return { secid: i.code, name: i.name, price: num(parts[3]), pct: num(parts[32]) };
+        const f = String(d).split('~');
+        const price = num(f[0]);
+        const prevClose = num(f[2]);
+        const pct = (price !== null && prevClose) ? (price - prevClose) / prevClose * 100 : null;
+        return { secid: i.code, name: f[13] || i.name, price: price, pct: pct };
       }).filter(Boolean);
       return { data: out };
     } catch (e) { return { data: [] }; }
