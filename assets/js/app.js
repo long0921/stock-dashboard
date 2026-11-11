@@ -908,17 +908,13 @@
   async function renderNorthbound() {
     const box = $('#north-box');
     if (!box) return;
-    const d = await safe(DS.fetchNorthbound(), null);
-    if (!d) { box.innerHTML = '<div class="empty">数据暂不可用（收盘后不更新）</div>'; return; }
-    // d 结构复杂，简单展示当日净流入
-    const today = d.data && d.data[0];
-    if (!today) { box.innerHTML = '<div class="empty">今日暂无数据</div>'; return; }
-    const hk = today.hk || 0;
+    // 2024 年 8 月起交易所停止披露北向资金盘中实时净流入，公开免费接口仅返回 0/占位值，
+    // 此处不再展示无意义的 0 净流入，改为口径说明。
     box.innerHTML =
-      '<div style="font-size:24px;font-weight:700;text-align:center;margin:10px 0">' +
-        '<span class="' + (hk >= 0 ? 'up' : 'down') + '">' + (hk >= 0 ? '+' : '') + fmtMoney(hk) + '</span>' +
-      '</div>' +
-      '<div style="text-align:center;color:var(--muted);font-size:13px">今日北向净流入</div>';
+      '<div style="margin:24px 16px;text-align:center;color:var(--muted);font-size:13px;line-height:1.7">' +
+        '自 2024 年 8 月起，交易所已停止披露北向资金盘中实时净流入。<br>' +
+        '盘后成交总额与季度持股明细可在港交所 / 沪深交易所官网查询。' +
+      '</div>';
   }
 
   if (document.readyState === 'loading') {
