@@ -753,7 +753,33 @@
     if (overlay) {
       overlay.addEventListener('click', (e) => { if (e.target === overlay) closeDetail(); });
     }
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDetail(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDetail(); closeFlowHistory(); } });
+
+    // 温度计：成交额 / 成交量历史弹窗
+    const breadthBox = $('#breadth-box');
+    if (breadthBox) {
+      breadthBox.addEventListener('click', (e) => {
+        const el = (e.target && e.target.closest) ? e.target.closest('[data-history]') : null;
+        if (!el) return;
+        openFlowHistory(el.getAttribute('data-history'));
+      });
+    }
+    const fhTabs = $('#fh-tabs');
+    if (fhTabs) {
+      fhTabs.addEventListener('click', (e) => {
+        const b = (e.target && e.target.closest) ? e.target.closest('[data-kind]') : null;
+        if (!b) return;
+        flowHist.kind = b.getAttribute('data-kind');
+        fhTabs.querySelectorAll('[data-kind]').forEach((x) => x.classList.toggle('active', x === b));
+        renderFlowHistoryChart();
+      });
+    }
+    const fhClose = $('#fh-close');
+    if (fhClose) fhClose.onclick = closeFlowHistory;
+    const fhOverlay = $('#flow-history');
+    if (fhOverlay) {
+      fhOverlay.addEventListener('click', (e) => { if (e.target === fhOverlay) closeFlowHistory(); });
+    }
   }
 
   function syncTypeTabs(typeId) {
@@ -883,6 +909,16 @@
         '<div><b style="color:var(--up);font-size:15px">' + b.up + '</b><div style="color:var(--muted)">上涨</div></div>' +
         '<div><b style="color:#aaa;font-size:15px">' + b.flat + '</b><div style="color:var(--muted)">平盘</div></div>' +
         '<div><b style="color:var(--down);font-size:15px">' + b.down + '</b><div style="color:var(--muted)">下跌</div></div>' +
+      '</div>' +
+      '<div class="breadth-flow">' +
+        '<div class="bf-item" data-history="amount" title="点击查看历史成交额">' +
+          '<span class="bf-label">两市成交额</span>' +
+          '<b class="bf-value">' + (b.amount ? C.fmtAmt(b.amount) : '--') + '</b>' +
+        '</div>' +
+        '<div class="bf-item" data-history="volume" title="点击查看历史成交量">' +
+          '<span class="bf-label">两市成交量</span>' +
+          '<b class="bf-value">' + (b.volume ? C.fmtAmt(b.volume) : '--') + '</b>' +
+        '</div>' +
       '</div>';
   }
 
@@ -915,6 +951,72 @@
         '自 2024 年 8 月起，交易所已停止披露北向资金盘中实时净流入。<br>' +
         '盘后成交总额与季度持股明细可在港交所 / 沪深交易所官网查询。' +
       '</div>';
+  }
+
+  /* ---------------- 成交额 / 成交量历史弹窗 ---------------- */
+  const flowHist = { kind: 'amount', data: [] };
+
+  function openFlowHistory(kind) {
+    flowHist.kind = kind || 'amount';
+    const overlay = $('#flow-history');
+    if (overlay) overlay.hidden = false;
+    document.querySelectorAll('#fh-tabs [data-kind]').forEach((b) => {
+      b.classList.toggle('active', b.getAttribute('data-kind') === flowHist.kind);
+    });
+    loadFlowHistory();
+  }
+
+  function closeFlowHistory() {
+    const el = $('#flow-history');
+    if (el) el.hidden = true;
+  }
+
+  async function loadFlowHistory() {
+    const box = $('#fh-chart');
+    if (!box) return;
+    box.innerHTML = '<div class="empty">加载中…</div>';
+    const list = await safe(DS.fetchKline('1.000001', 101, 60), []);
+    flowHist.data = Array.isArray(list) ? list : [];
+    renderFlowHistoryChart();
+  }
+
+  function renderFlowHistoryChart() {
+    const box = $('#fh-chart');
+    if (!box) return;
+    const data = flowHist.data;
+    if (!data.length) { box.innerHTML = '<div class="empty">暂无历史数据</div>'; return; }
+    const kind = flowHist.kind;
+    const W = 680, H = 320, padL = 12, padR = 12, padT = 22, padB = 24;
+    const vals = data.map((k) => (kind === 'amount' ? k.amount : k.volume))
+      .filter((v) => v !== null && v !== undefined);
+    const max = Math.max.apply(null, vals.concat([1]));
+    const n = data.length;
+    const bw = (W - padL - padR) / n;
+    let bars = '', labels = '';
+    data.forEach((k, i) => {
+      const v = kind === 'amount' ? k.amount : k.volume;
+      const x = padL + i * bw;
+      const h = v ? (v / max) * (H - padT - padB) : 0;
+      const y = H - padB - h;
+      const up = (k.pct || 0) >= 0;
+      bars += '<rect x="' + (x + bw * 0.15).toFixed(1) + '" y="' + y.toFixed(1) +
+        '" width="' + (bw * 0.7).toFixed(1) + '" height="' + h.toFixed(1) +
+        '" fill="' + (up ? 'var(--up)' : 'var(--down)') + '" opacity="0.85">' +
+        '<title>' + k.date + '  ' + (kind === 'amount' ? '成交额' : '成交量') + ' ' +
+        (v ? C.fmtAmt(v) : '--') + '</title></rect>';
+    });
+    [0, Math.floor(n / 2), n - 1].forEach((idx) => {
+      const x = padL + idx * bw + bw / 2;
+      labels += '<text class="cv-tick" x="' + x.toFixed(1) + '" y="' + (H - 6) +
+        '" text-anchor="middle">' + data[idx].date.slice(5) + '</text>';
+    });
+    const last = data[n - 1];
+    const lastV = kind === 'amount' ? last.amount : last.volume;
+    $('#fh-name').textContent = kind === 'amount' ? '两市成交额历史（近60日）' : '两市成交量历史（近60日）';
+    box.innerHTML =
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="100%" class="cv-svg">' +
+      '<text x="' + padL + '" y="16" class="cv-tick">最新 ' + (lastV ? C.fmtAmt(lastV) : '--') + '</text>' +
+      bars + labels + '</svg>';
   }
 
   if (document.readyState === 'loading') {

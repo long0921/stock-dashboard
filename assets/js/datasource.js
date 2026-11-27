@@ -729,19 +729,25 @@
 
   /* ---------------- 涨跌家数 / 市场情绪 ---------------- */
   async function fetchMarketBreadth() {
-    const query = 'fields=f104,f105,f106&secids=1.000001,0.399001,0.399006&ut=fa5fd1943c7b386f172d6893dbfba10b';
+    const query = 'fields=f104,f105,f106,f5,f6&secids=1.000001,0.399001,0.399006&ut=fa5fd1943c7b386f172d6893dbfba10b';
     try {
       const res = await jsonpAnywhere(
         hostsFor(CFG.endpoints.emQuote, EM_HOSTS),
         pathOf(CFG.endpoints.emQuote), query, 5000);
       const rows = (res && res.data && res.data.diff) || [];
-      let up = 0, down = 0, flat = 0;
+      let up = 0, down = 0, flat = 0, amount = 0, volume = 0;
       rows.forEach((r) => {
         up += num(r.f104) || 0;
         down += num(r.f105) || 0;
         flat += num(r.f106) || 0;
+        // 成交额/成交量只合计沪市(1.000001)与深市(0.399001)，创业板指不重复计入
+        const sid = (r.f13 !== undefined && r.f13 !== null ? r.f13 + '.' + r.f12 : '');
+        if (sid === '1.000001' || sid === '0.399001') {
+          amount += num(r.f6) || 0;
+          volume += num(r.f5) || 0;
+        }
       });
-      return { up: up, down: down, flat: flat };
+      return { up: up, down: down, flat: flat, amount: amount, volume: volume };
     } catch (e) { return null; }
   }
 

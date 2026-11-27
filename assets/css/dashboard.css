@@ -683,6 +683,29 @@ a:hover { text-decoration: underline; }
 .flash-up { animation: flashUp 0.9s ease-out; border-radius: 4px; }
 .flash-down { animation: flashDown 0.9s ease-out; border-radius: 4px; }
 
+/* ---------------- 温度计：成交数据行 ---------------- */
+.breadth-flow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+.bf-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.15s;
+}
+.bf-item:hover { background: rgba(255, 255, 255, 0.09); }
+.bf-label { font-size: 11px; color: var(--muted); }
+.bf-value { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
 .footnote {
   text-align: center;
   color: var(--muted);
