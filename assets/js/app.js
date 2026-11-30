@@ -898,6 +898,10 @@
     });
     checkBuild();
     setInterval(checkBuild, 5 * 60 * 1000);
+
+    // 页脚标出版本号，方便确认当前跑的是哪一版
+    const foot = document.querySelector('.footnote');
+    if (foot && window.__BUILD__) foot.textContent = foot.textContent.trim() + '　·　版本 ' + window.__BUILD__;
     renderNews();
     state.newsTimer = setInterval(renderNews, CFG.refresh.news);
   }
