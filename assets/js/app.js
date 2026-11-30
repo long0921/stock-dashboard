@@ -763,6 +763,15 @@
     const breadthBox = $('#breadth-box');
     if (breadthBox) {
       breadthBox.addEventListener('click', (e) => {
+        const tab = (e.target && e.target.closest) ? e.target.closest('[data-trend]') : null;
+        if (tab) {
+          trendKind = tab.getAttribute('data-trend');
+          breadthBox.querySelectorAll('[data-trend]').forEach((x) => x.classList.toggle('active', x === tab));
+          renderFlowTrend();
+          return;
+        }
+        const trendEl = (e.target && e.target.closest) ? e.target.closest('.breadth-trend') : null;
+        if (trendEl) { openFlowHistory(trendKind); return; }
         const el = (e.target && e.target.closest) ? e.target.closest('[data-history]') : null;
         if (!el) return;
         openFlowHistory(el.getAttribute('data-history'));
@@ -880,29 +889,55 @@
     renderTopbar();
     setInterval(renderTopbar, 5000);
     refreshAll();
+    fetchFlowHistory(false).then(() => renderFlowTrend()).catch(() => {});
     renderNews();
     state.newsTimer = setInterval(renderNews, CFG.refresh.news);
   }
 
   /* ---------------- 市场情绪温度计 ---------------- */
+  // 两市日线量额缓存：弹窗与内嵌对比图共用，10 分钟内不重复请求
+  const flowCache = { at: 0, data: [], busy: null };
+  const FLOW_TTL = 10 * 60 * 1000;
+  let trendKind = 'amount';
+
+  /** 拉取沪市 + 深市近 60 日日线并按日期合并成两市的量/额 */
+  async function fetchFlowHistory(force) {
+    if (!force && flowCache.data.length && Date.now() - flowCache.at < FLOW_TTL) return flowCache.data;
+    if (flowCache.busy) return flowCache.busy;
+    flowCache.busy = (async () => {
+      const both = await safe(Promise.all([
+        DS.fetchKline('1.000001', 101, 60),
+        DS.fetchKline('0.399001', 101, 60)
+      ]), null);
+      const sh = (both && Array.isArray(both[0])) ? both[0] : [];
+      const sz = (both && Array.isArray(both[1])) ? both[1] : [];
+      if (sh.length) {
+        const szMap = {};
+        sz.forEach((k) => { szMap[k.date] = k; });
+        flowCache.data = sh.map((k) => {
+          const s = szMap[k.date];
+          return {
+            date: k.date,
+            pct: k.pct,
+            amount: (k.amount || 0) + (s ? (s.amount || 0) : 0),
+            volume: (k.volume || 0) + (s ? (s.volume || 0) : 0)
+          };
+        }).filter((k) => k.amount > 0 || k.volume > 0);
+        flowCache.at = Date.now();
+      }
+      flowCache.busy = null;
+      return flowCache.data;
+    })();
+    return flowCache.busy;
+  }
+
   /** 开盘前当日无成交数据时，取最近一个有成交额的交易日，合计沪市+深市 */
   async function loadPrevSessionFlow() {
-    const list = await safe(Promise.all([
-      DS.fetchKline('1.000001', 101, 5),
-      DS.fetchKline('0.399001', 101, 5)
-    ]), null);
-    if (!list || !list[0] || !list[1]) return null;
-    const pick = (arr) => {
-      const a = Array.isArray(arr) ? arr.filter((k) => k.amount && k.amount > 0) : [];
-      return a.length ? a[a.length - 1] : null;
-    };
-    const sh = pick(list[0]), sz = pick(list[1]);
-    if (!sh || !sz) return null;
-    return {
-      amount: sh.amount + sz.amount,
-      volume: sh.volume + sz.volume,
-      date: sh.date
-    };
+    const data = await fetchFlowHistory(false);
+    const rows = Array.isArray(data) ? data.filter((k) => k.amount > 0) : [];
+    const row = rows.length ? rows[rows.length - 1] : null;
+    if (!row) return null;
+    return { amount: row.amount, volume: row.volume, date: row.date };
   }
 
   async function renderBreadth() {
@@ -954,7 +989,94 @@
           '<span class="bf-label">两市成交量' + (prevDate ? '（' + prevDate.slice(5) + '）' : '') + '</span>' +
           '<b class="bf-value">' + (volume ? C.fmtAmt(volume) + '手' : '--') + '</b>' +
         '</div>' +
+      '</div>' +
+      '<div class="breadth-trend" title="点击查看近 60 日历史">' +
+        '<div class="bt-head">' +
+          '<span class="bt-title">当日 vs 前 5 个交易日</span>' +
+          '<span class="bt-tabs">' +
+            '<button data-trend="amount" class="' + (trendKind === 'amount' ? 'active' : '') + '">成交额</button>' +
+            '<button data-trend="volume" class="' + (trendKind === 'volume' ? 'active' : '') + '">成交量</button>' +
+          '</span>' +
+        '</div>' +
+        '<div class="bt-body" id="bt-body"></div>' +
       '</div>';
+
+    trendState.amount = amount || 0;
+    trendState.volume = volume || 0;
+    trendState.date = prevDate || todayStr();
+    trendState.live = !prevDate;
+    renderFlowTrend();
+  }
+
+  const trendState = { amount: 0, volume: 0, date: '', live: false };
+
+  function todayStr() {
+    const d = new Date();
+    const p = (n) => (n < 10 ? '0' + n : '' + n);
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  /** 内嵌小图：前 5 个交易日 + 当前，柱高按 6 根中的最大值归一 */
+  function renderFlowTrend() {
+    const host = $('#bt-body');
+    if (!host) return;
+    const hist = flowCache.data;
+    if (!hist.length) {
+      host.innerHTML = '<div class="bt-empty">历史数据加载中…</div>';
+      return;
+    }
+    const kind = trendKind;
+    const curVal = kind === 'amount' ? trendState.amount : trendState.volume;
+    if (!curVal) { host.innerHTML = '<div class="bt-empty">暂无数据</div>'; return; }
+    const prev = hist.filter((k) => k.date < trendState.date).slice(-5);
+    const bars = prev.map((k) => ({
+      date: k.date.slice(5),
+      value: kind === 'amount' ? k.amount : k.volume,
+      tip: k.date + ' ' + fmtFlow(kind, kind === 'amount' ? k.amount : k.volume),
+      cur: false
+    }));
+    bars.push({
+      date: trendState.live ? '今日' : trendState.date.slice(5),
+      value: curVal,
+      tip: (trendState.live ? '今日实时（累计）' : trendState.date) + ' ' + fmtFlow(kind, curVal),
+      cur: true
+    });
+
+    const W = 540, H = 92, padX = 6, padT = 8, padB = 18;
+    const max = Math.max.apply(null, bars.map((b) => b.value).concat([1]));
+    const bw = (W - padX * 2) / bars.length;
+    const prevVal = bars.length > 1 ? bars[bars.length - 2].value : 0;
+    const chg = prevVal ? ((curVal - prevVal) / prevVal * 100) : null;
+
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" class="bt-svg">';
+    bars.forEach((b, i) => {
+      const h = Math.max(2, (b.value / max) * (H - padT - padB));
+      const x = padX + i * bw;
+      const y = H - padB - h;
+      svg += '<rect x="' + (x + bw * 0.22).toFixed(1) + '" y="' + y.toFixed(1) +
+        '" width="' + (bw * 0.56).toFixed(1) + '" height="' + h.toFixed(1) +
+        '" rx="2" fill="' + (b.cur ? 'var(--accent)' : 'rgba(255,255,255,0.22)') + '">' +
+        '<title>' + b.tip + '</title></rect>';
+      svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 5) +
+        '" text-anchor="middle" class="bt-tick' + (b.cur ? ' cur' : '') + '">' + b.date + '</text>';
+    });
+    svg += '</svg>';
+
+    let chgHtml = '';
+    if (prevVal) {
+      if (trendState.live) {
+        // 盘中为累计值，与整日总量比较只宜显示完成度，不能算涨跌幅
+        const ratio = curVal / prevVal * 100;
+        chgHtml = '<span class="bt-chg">已达上日 ' + ratio.toFixed(0) + '%</span>';
+      } else {
+        const chg = (curVal - prevVal) / prevVal * 100;
+        chgHtml = '<span class="bt-chg ' + (chg >= 0 ? 'up' : 'down') + '">较上日 ' +
+          (chg >= 0 ? '+' : '') + chg.toFixed(1) + '%</span>';
+      }
+    }
+    host.innerHTML = '<div class="bt-chg-row">' + chgHtml +
+      '<span class="bt-legend"><i></i>当前</span>' +
+      '<span class="bt-hint">点击图可看近 60 日</span></div>' + svg;
   }
 
   /* ---------------- 汇率/大宗/加密 ---------------- */
@@ -1009,26 +1131,9 @@
   async function loadFlowHistory() {
     const box = $('#fh-chart');
     if (!box) return;
-    box.innerHTML = '<div class="empty">加载中…</div>';
-    const both = await safe(Promise.all([
-      DS.fetchKline('1.000001', 101, 60),
-      DS.fetchKline('0.399001', 101, 60)
-    ]), null);
-    const sh = (both && Array.isArray(both[0])) ? both[0] : [];
-    const sz = (both && Array.isArray(both[1])) ? both[1] : [];
-    if (!sh.length) { flowHist.data = []; renderFlowHistoryChart(); return; }
-    // 沪市 + 深市按日期合并，得到两市合计量额
-    const szMap = {};
-    sz.forEach((k) => { szMap[k.date] = k; });
-    flowHist.data = sh.map((k) => {
-      const s = szMap[k.date];
-      return {
-        date: k.date,
-        pct: k.pct,
-        amount: (k.amount || 0) + (s ? (s.amount || 0) : 0),
-        volume: (k.volume || 0) + (s ? (s.volume || 0) : 0)
-      };
-    }).filter((k) => k.amount > 0 || k.volume > 0);
+    if (!flowHist.data.length) box.innerHTML = '<div class="empty">加载中…</div>';
+    const data = await fetchFlowHistory(false);
+    flowHist.data = Array.isArray(data) ? data : [];
     renderFlowHistoryChart();
   }
 

@@ -706,6 +706,60 @@ a:hover { text-decoration: underline; }
 .bf-label { font-size: 11px; color: var(--muted); }
 .bf-value { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
+/* 温度计内嵌：当日 vs 前 5 日对比图 */
+.breadth-trend {
+  margin-top: 8px;
+  padding: 8px 10px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.breadth-trend:hover { background: rgba(255, 255, 255, 0.06); }
+.bt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+.bt-title { font-size: 11px; color: var(--muted); }
+.bt-tabs { display: flex; gap: 4px; }
+.bt-tabs button {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--muted);
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.bt-tabs button.active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: rgba(76, 141, 255, 0.14);
+}
+.bt-body { min-height: 92px; }
+.bt-svg { display: block; }
+.bt-tick { font-size: 9.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.bt-tick.cur { fill: var(--text-2); font-weight: 600; }
+.bt-chg-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  margin: 2px 0 0;
+}
+.bt-chg { font-variant-numeric: tabular-nums; font-weight: 600; }
+.bt-chg.up { color: var(--up); }
+.bt-chg.down { color: var(--down); }
+.bt-legend { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.bt-legend i {
+  width: 8px; height: 8px; border-radius: 2px;
+  background: var(--accent); display: inline-block;
+}
+.bt-hint { color: var(--muted); opacity: 0.75; margin-left: auto; }
+.bt-empty { color: var(--muted); font-size: 11.5px; padding: 30px 0; text-align: center; }
+
 .footnote {
   text-align: center;
   color: var(--muted);
