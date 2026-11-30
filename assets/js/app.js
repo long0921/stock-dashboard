@@ -1045,40 +1045,27 @@
       cur: true
     });
 
-    const W = 540, H = 96, padX = 6, padT = 10, padB = 18;
     const max = Math.max.apply(null, bars.map((b) => b.value).concat([1]));
-    const bw = (W - padX * 2) / bars.length;
     const prevVal = bars.length > 1 ? bars[bars.length - 2].value : 0;
-    const innerH = H - padT - padB;
 
-    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" class="bt-svg">';
-    // 基准线（上日水平），方便一眼看出当日走到哪
-    if (prevVal) {
-      const yr = H - padB - (prevVal / max) * innerH;
-      svg += '<line x1="' + padX + '" y1="' + yr.toFixed(1) + '" x2="' + (W - padX).toFixed(1) +
-        '" y2="' + yr.toFixed(1) + '" stroke="rgba(255,255,255,0.18)" stroke-dasharray="3 4"></line>';
-    }
-    bars.forEach((b, i) => {
-      const h = Math.max(2, (b.value / max) * innerH);
-      const x = padX + i * bw;
-      const y = H - padB - h;
-      const bx = (x + bw * 0.22).toFixed(1);
-      const bwBar = (bw * 0.56).toFixed(1);
-      if (b.cur && trendState.live && prevVal) {
-        // 盘中：空心柱表示上日总量，实心部分表示今日已完成
-        const hp = Math.max(2, (prevVal / max) * innerH);
-        svg += '<rect x="' + bx + '" y="' + (H - padB - hp).toFixed(1) + '" width="' + bwBar +
-          '" height="' + hp.toFixed(1) + '" rx="2" fill="none" stroke="var(--accent)" stroke-opacity="0.75" stroke-width="1" stroke-dasharray="3 3"></rect>';
-      }
-      svg += '<rect x="' + bx + '" y="' + y.toFixed(1) + '" width="' + bwBar +
-        '" height="' + h.toFixed(1) + '" rx="2" fill="' +
-        (b.cur ? 'var(--accent)' : (b.pct >= 0 ? 'var(--up)' : 'var(--down)')) +
-        '" fill-opacity="' + (b.cur ? '1' : '0.55') + '">' +
-        '<title>' + b.tip + '</title></rect>';
-      svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 5) +
-        '" text-anchor="middle" class="bt-tick' + (b.cur ? ' cur' : '') + '">' + b.date + '</text>';
+    // 用 DOM 画柱（不用 SVG），避免容器尺寸/渲染器差异导致整块空白
+    let cols = '';
+    bars.forEach((b) => {
+      const hpct = Math.max(2, (b.value / max) * 100).toFixed(1);
+      const color = b.cur ? 'var(--accent)' : (b.pct >= 0 ? 'var(--up)' : 'var(--down)');
+      const opa = b.cur ? '1' : '0.62';
+      cols += '<div class="bt-col' + (b.cur ? ' cur' : '') + '" title="' + b.tip + '">' +
+        (b.cur && trendState.live && prevVal
+          ? '<div class="bt-target" style="height:' + Math.min(100, prevVal / max * 100).toFixed(1) + '%"></div>'
+          : '') +
+        '<div class="bt-bar" style="height:' + Math.min(100, parseFloat(hpct)) + '%;background:' + color + ';opacity:' + opa + '"></div>' +
+        '</div>';
     });
-    svg += '</svg>';
+    const baseLine = (prevVal && trendState.live)
+      ? '<div class="bt-base" style="bottom:' + Math.min(100, prevVal / max * 100).toFixed(1) + '%"></div>'
+      : '';
+    const dateRow = '<div class="bt-dates">' + bars.map((b) =>
+      '<span' + (b.cur ? ' class="cur"' : '') + '>' + b.date + '</span>').join('') + '</div>';
 
     let chgHtml = '';
     if (prevVal) {
@@ -1096,15 +1083,8 @@
     }
     host.innerHTML = '<div class="bt-chg-row">' + chgHtml +
       '<span class="bt-legend"><i></i>当前</span>' +
-      '<span class="bt-hint">点击看近 60 日</span></div>' + svg;
-
-    // 某些情况下首次渲染时容器还没拿到宽度（后台标签页 / 刚加载完成），
-    // SVG 宽度为 0 会导致整块空白，这里下一帧自愈重绘一次
-    const svgEl = host.querySelector('svg');
-    if (svgEl && !svgEl.getBoundingClientRect().width && !host.__retrying) {
-      host.__retrying = 1;
-      requestAnimationFrame(() => { host.__retrying = 0; renderFlowTrend(); });
-    }
+      '<span class="bt-hint">点击看近 60 日</span></div>' +
+      '<div class="bt-bars">' + baseLine + cols + '</div>' + dateRow;
   }
 
   /* ---------------- 汇率/大宗/加密 ---------------- */

@@ -738,8 +738,55 @@ a:hover { text-decoration: underline; }
   border-color: var(--accent);
   background: rgba(76, 141, 255, 0.14);
 }
-.bt-body { min-height: 96px; }
-.bt-svg { display: block; width: 100%; height: auto; }
+.bt-body { min-height: 112px; }
+.bt-bars {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 84px;
+  margin-top: 4px;
+}
+.bt-col {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.bt-bar {
+  width: 62%;
+  min-height: 2px;
+  border-radius: 2px 2px 1px 1px;
+  transition: height 0.3s ease;
+}
+.bt-target {
+  position: absolute;
+  bottom: 0;
+  left: 19%;
+  width: 62%;
+  box-sizing: border-box;
+  border: 1px dashed rgba(76, 141, 255, 0.8);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.bt-base {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+}
+.bt-dates { display: flex; gap: 6px; margin-top: 4px; }
+.bt-dates span {
+  flex: 1;
+  text-align: center;
+  font-size: 9.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.bt-dates span.cur { color: var(--text-2); font-weight: 600; }
 .bt-tick { font-size: 9.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .bt-tick.cur { fill: var(--text-2); font-weight: 600; }
 .bt-chg-row {
