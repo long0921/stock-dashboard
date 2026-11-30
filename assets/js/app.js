@@ -890,6 +890,7 @@
     setInterval(renderTopbar, 5000);
     refreshAll();
     fetchFlowHistory(false).then(() => renderFlowTrend()).catch(() => {});
+    window.addEventListener('resize', () => { renderFlowTrend(); });
     renderNews();
     state.newsTimer = setInterval(renderNews, CFG.refresh.news);
   }
@@ -1096,6 +1097,14 @@
     host.innerHTML = '<div class="bt-chg-row">' + chgHtml +
       '<span class="bt-legend"><i></i>当前</span>' +
       '<span class="bt-hint">点击看近 60 日</span></div>' + svg;
+
+    // 某些情况下首次渲染时容器还没拿到宽度（后台标签页 / 刚加载完成），
+    // SVG 宽度为 0 会导致整块空白，这里下一帧自愈重绘一次
+    const svgEl = host.querySelector('svg');
+    if (svgEl && !svgEl.getBoundingClientRect().width && !host.__retrying) {
+      host.__retrying = 1;
+      requestAnimationFrame(() => { host.__retrying = 0; renderFlowTrend(); });
+    }
   }
 
   /* ---------------- 汇率/大宗/加密 ---------------- */

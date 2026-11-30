@@ -738,8 +738,8 @@ a:hover { text-decoration: underline; }
   border-color: var(--accent);
   background: rgba(76, 141, 255, 0.14);
 }
-.bt-body { min-height: 92px; }
-.bt-svg { display: block; }
+.bt-body { min-height: 96px; }
+.bt-svg { display: block; width: 100%; height: auto; }
 .bt-tick { font-size: 9.5px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .bt-tick.cur { fill: var(--text-2); font-weight: 600; }
 .bt-chg-row {
