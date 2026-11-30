@@ -891,6 +891,13 @@
     refreshAll();
     fetchFlowHistory(false).then(() => renderFlowTrend()).catch(() => {});
     window.addEventListener('resize', () => { renderFlowTrend(); });
+
+    // 页面回到前台时立刻刷一次（后台标签页会被浏览器降频，数字会停在旧值）
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) { refreshAll(); renderFlowTrend(); checkBuild(); }
+    });
+    checkBuild();
+    setInterval(checkBuild, 5 * 60 * 1000);
     renderNews();
     state.newsTimer = setInterval(renderNews, CFG.refresh.news);
   }
@@ -1187,6 +1194,22 @@
       '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="100%" class="cv-svg">' +
       '<text x="' + padL + '" y="16" class="cv-tick">最新 ' + fmtFlow(kind, lastV) + '</text>' +
       bars + labels + '</svg>';
+  }
+
+  // 版本自检：线上版本号和本页不一致时自动重载，避免长期停在旧代码上
+  let buildChecking = false;
+  async function checkBuild() {
+    const build = window.__BUILD__;
+    if (!build || buildChecking) return;
+    buildChecking = true;
+    try {
+      const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+      if (r.ok) {
+        const j = await r.json();
+        if (j && j.v && j.v !== build) { location.reload(); return; }
+      }
+    } catch (e) { /* 版本文件缺失时忽略 */ }
+    buildChecking = false;
   }
 
   if (document.readyState === 'loading') {
