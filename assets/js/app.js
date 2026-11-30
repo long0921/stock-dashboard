@@ -881,43 +881,74 @@
   }
 
   /* ---------------- 市场情绪温度计 ---------------- */
+  /** 开盘前当日无成交数据时，取最近一个有成交额的交易日，合计沪市+深市 */
+  async function loadPrevSessionFlow() {
+    const list = await safe(Promise.all([
+      DS.fetchKline('1.000001', 101, 5),
+      DS.fetchKline('0.399001', 101, 5)
+    ]), null);
+    if (!list || !list[0] || !list[1]) return null;
+    const pick = (arr) => {
+      const a = Array.isArray(arr) ? arr.filter((k) => k.amount && k.amount > 0) : [];
+      return a.length ? a[a.length - 1] : null;
+    };
+    const sh = pick(list[0]), sz = pick(list[1]);
+    if (!sh || !sz) return null;
+    return {
+      amount: sh.amount + sz.amount,
+      volume: sh.volume + sz.volume,
+      date: sh.date
+    };
+  }
+
   async function renderBreadth() {
     const box = $('#breadth-box');
     if (!box) return;
     const b = await safe(DS.fetchMarketBreadth(), null);
-    if (!b || (!b.up && !b.down)) { box.innerHTML = '<div class="empty">数据暂不可用</div>'; return; }
+    if (!b) { box.innerHTML = '<div class="empty">数据暂不可用</div>'; return; }
+
+    const live = !!(b.up || b.down);
+    let amount = b.amount, volume = b.volume, prevDate = null;
+    if (!amount) {
+      const prev = await safe(loadPrevSessionFlow(), null);
+      if (prev) { amount = prev.amount; volume = prev.volume; prevDate = prev.date; }
+    }
+
     const total = b.up + b.down + b.flat;
     const upPct = total ? (b.up / total * 100) : 50;
     const downPct = total ? (b.down / total * 100) : 50;
     const flatPct = total ? (b.flat / total * 100) : 0;
     const score = upPct;
     const color = score >= 70 ? '#ff4d4f' : score >= 55 ? '#ff9f43' : score >= 45 ? '#f2d444' : score >= 30 ? '#4cd964' : '#12b886';
+    const scoreHtml = live
+      ? '<span style="font-size:30px;font-weight:700;color:' + color + '">' + score.toFixed(0) + '</span>' +
+        '<span style="color:var(--muted);font-size:12px;margin-left:6px">/100 情绪温度</span>'
+      : '<span style="font-size:20px;font-weight:600;color:var(--muted)">开盘后更新</span>';
+    const cnt = (v) => (live ? v : '--');
+
     box.innerHTML =
-      '<div style="text-align:center;margin-bottom:4px">' +
-        '<span style="font-size:30px;font-weight:700;color:' + color + '">' + score.toFixed(0) + '</span>' +
-        '<span style="color:var(--muted);font-size:12px;margin-left:6px">/100 情绪温度</span>' +
+      '<div style="text-align:center;margin-bottom:4px">' + scoreHtml + '</div>' +
+      '<div style="height:10px;border-radius:5px;background:linear-gradient(to right,#12b886,#f2d444,#ff9f43,#ff4d4f);position:relative;margin:10px 0 6px;opacity:' + (live ? '1' : '0.25') + '">' +
+        '<div style="position:absolute;left:calc(' + score + '% - 6px);top:-4px;width:12px;height:18px;background:#fff;border-radius:3px;box-shadow:0 0 4px rgba(0,0,0,0.5);display:' + (live ? 'block' : 'none') + '"></div>' +
       '</div>' +
-      '<div style="height:10px;border-radius:5px;background:linear-gradient(to right,#12b886,#f2d444,#ff9f43,#ff4d4f);position:relative;margin:10px 0 6px">' +
-        '<div style="position:absolute;left:calc(' + score + '% - 6px);top:-4px;width:12px;height:18px;background:#fff;border-radius:3px;box-shadow:0 0 4px rgba(0,0,0,0.5)"></div>' +
-      '</div>' +
-      '<div style="display:flex;height:14px;border-radius:3px;overflow:hidden;margin:4px 0">' +
+      '<div style="display:flex;height:14px;border-radius:3px;overflow:hidden;margin:4px 0;opacity:' + (live ? '1' : '0.3') + '">' +
         '<div style="width:' + upPct + '%;background:var(--up)"></div>' +
         '<div style="width:' + flatPct + '%;background:#888"></div>' +
         '<div style="width:' + downPct + '%;background:var(--down)"></div>' +
       '</div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;text-align:center;font-size:12px;margin-top:4px">' +
-        '<div><b style="color:var(--up);font-size:15px">' + b.up + '</b><div style="color:var(--muted)">上涨</div></div>' +
-        '<div><b style="color:#aaa;font-size:15px">' + b.flat + '</b><div style="color:var(--muted)">平盘</div></div>' +
-        '<div><b style="color:var(--down);font-size:15px">' + b.down + '</b><div style="color:var(--muted)">下跌</div></div>' +
+        '<div><b style="color:var(--up);font-size:15px">' + cnt(b.up) + '</b><div style="color:var(--muted)">上涨</div></div>' +
+        '<div><b style="color:#aaa;font-size:15px">' + cnt(b.flat) + '</b><div style="color:var(--muted)">平盘</div></div>' +
+        '<div><b style="color:var(--down);font-size:15px">' + cnt(b.down) + '</b><div style="color:var(--muted)">下跌</div></div>' +
       '</div>' +
       '<div class="breadth-flow">' +
         '<div class="bf-item" data-history="amount" title="点击查看历史成交额">' +
-          '<span class="bf-label">两市成交额</span>' +
-          '<b class="bf-value">' + (b.amount ? C.fmtAmt(b.amount) : '--') + '</b>' +
+          '<span class="bf-label">两市成交额' + (prevDate ? '（' + prevDate.slice(5) + '）' : '') + '</span>' +
+          '<b class="bf-value">' + (amount ? C.fmtAmt(amount) : '--') + '</b>' +
         '</div>' +
         '<div class="bf-item" data-history="volume" title="点击查看历史成交量">' +
-          '<span class="bf-label">两市成交量</span>' +
-          '<b class="bf-value">' + (b.volume ? C.fmtAmt(b.volume) : '--') + '</b>' +
+          '<span class="bf-label">两市成交量' + (prevDate ? '（' + prevDate.slice(5) + '）' : '') + '</span>' +
+          '<b class="bf-value">' + (volume ? C.fmtAmt(volume) : '--') + '</b>' +
         '</div>' +
       '</div>';
   }
@@ -975,8 +1006,25 @@
     const box = $('#fh-chart');
     if (!box) return;
     box.innerHTML = '<div class="empty">加载中…</div>';
-    const list = await safe(DS.fetchKline('1.000001', 101, 60), []);
-    flowHist.data = Array.isArray(list) ? list : [];
+    const both = await safe(Promise.all([
+      DS.fetchKline('1.000001', 101, 60),
+      DS.fetchKline('0.399001', 101, 60)
+    ]), null);
+    const sh = (both && Array.isArray(both[0])) ? both[0] : [];
+    const sz = (both && Array.isArray(both[1])) ? both[1] : [];
+    if (!sh.length) { flowHist.data = []; renderFlowHistoryChart(); return; }
+    // 沪市 + 深市按日期合并，得到两市合计量额
+    const szMap = {};
+    sz.forEach((k) => { szMap[k.date] = k; });
+    flowHist.data = sh.map((k) => {
+      const s = szMap[k.date];
+      return {
+        date: k.date,
+        pct: k.pct,
+        amount: (k.amount || 0) + (s ? (s.amount || 0) : 0),
+        volume: (k.volume || 0) + (s ? (s.volume || 0) : 0)
+      };
+    }).filter((k) => k.amount > 0 || k.volume > 0);
     renderFlowHistoryChart();
   }
 

@@ -97,7 +97,8 @@
         const out = {};
         varNames.forEach((n) => {
           const v = window['v_' + n];
-          if (v && typeof v === 'string' && v.indexOf('~') > -1) out[n] = v;
+          // 股票/指数是 ~ 分隔，商品/外汇是 , 分隔，这里不按分隔符过滤，只排除空占位
+          if (v && typeof v === 'string' && v.length > 4) out[n] = v;
         });
         cleanup();
         resolve(out);
@@ -729,7 +730,7 @@
 
   /* ---------------- 涨跌家数 / 市场情绪 ---------------- */
   async function fetchMarketBreadth() {
-    const query = 'fields=f104,f105,f106,f5,f6&secids=1.000001,0.399001,0.399006&ut=fa5fd1943c7b386f172d6893dbfba10b';
+    const query = 'fields=f12,f13,f14,f104,f105,f106,f5,f6&secids=1.000001,0.399001,0.399006&ut=fa5fd1943c7b386f172d6893dbfba10b';
     try {
       const res = await jsonpAnywhere(
         hostsFor(CFG.endpoints.emQuote, EM_HOSTS),
@@ -771,15 +772,24 @@
     const codes = items.map((i) => i.code);
     try {
       const raw = await loadScriptVars(CFG.endpoints.txQuote + codes.join(','), codes, 6000);
+      // 商品行情字段：0 最新价 / 1 涨跌幅% / 2 买价 / 3 卖价 / 4 最高 / 5 最低 /
+      // 6 时间 / 7 昨收 / 8 今开 / 12 日期 / 13 名称
       const out = items.map((i) => {
         const d = raw[i.code];
         if (!d) return null;
-        const f = String(d).split('~');
+        const f = String(d).split(',');
         const price = num(f[0]);
-        const prevClose = num(f[2]);
-        const pct = (price !== null && prevClose) ? (price - prevClose) / prevClose * 100 : null;
-        return { secid: i.code, name: f[13] || i.name, price: price, pct: pct };
-      }).filter(Boolean);
+        return {
+          secid: i.code,
+          name: (f[13] && f[13].trim()) || i.name,
+          price: price,
+          pct: num(f[1]),
+          high: num(f[4]),
+          low: num(f[5]),
+          prevClose: num(f[7]),
+          open: num(f[8])
+        };
+      }).filter((r) => r && r.price !== null);
       return { data: out };
     } catch (e) { return { data: [] }; }
   }
