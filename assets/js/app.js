@@ -625,13 +625,17 @@
     state.loading = true;
     const btn = $('#btn-refresh');
     if (btn) btn.classList.add('loading');
+    // 各板块彼此独立，单个板块异常不能中断整轮刷新（否则 loading 会永久卡住）
+    const guard = (fn) => Promise.resolve().then(fn).catch((e) => {
+      if (window.console) console.warn('[panel error]', e);
+    });
     await Promise.all([
-      renderIndices(),
-      renderRanks(),
-      renderWatchlist(),
-      renderBreadth(),
-      renderForex(),
-      renderNorthbound()
+      guard(renderIndices),
+      guard(renderRanks),
+      guard(renderWatchlist),
+      guard(renderBreadth),
+      guard(renderForex),
+      guard(renderNorthbound)
     ]);
     state.loading = false;
     $('#last-update').textContent = nowStr();
@@ -964,8 +968,8 @@
       const pct = q.pct || 0;
       const cls = pct >= 0 ? 'up' : 'down';
       return '<div class="watch-row" style="grid-template-columns:2fr 1fr 1fr">' +
-        '<span>' + escapeHtml(q.name) + '</span>' +
-        '<b>' + fmtNum(q.price) + '</b>' +
+        '<span>' + C.escapeHtml(q.name) + '</span>' +
+        '<b>' + C.fmtNum(q.price) + '</b>' +
         '<span class="' + cls + '">' + (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%</span>' +
       '</div>';
     }).join('');
