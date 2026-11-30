@@ -1067,7 +1067,7 @@
         // 盘中：空心柱表示上日总量，实心部分表示今日已完成
         const hp = Math.max(2, (prevVal / max) * innerH);
         svg += '<rect x="' + bx + '" y="' + (H - padB - hp).toFixed(1) + '" width="' + bwBar +
-          '" height="' + hp.toFixed(1) + '" rx="2" fill="none" stroke="var(--accent)" stroke-opacity="0.55" stroke-width="1"></rect>';
+          '" height="' + hp.toFixed(1) + '" rx="2" fill="none" stroke="var(--accent)" stroke-opacity="0.75" stroke-width="1" stroke-dasharray="3 3"></rect>';
       }
       svg += '<rect x="' + bx + '" y="' + y.toFixed(1) + '" width="' + bwBar +
         '" height="' + h.toFixed(1) + '" rx="2" fill="' +
