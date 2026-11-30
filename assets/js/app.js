@@ -952,10 +952,19 @@
     return { amount: row.amount, volume: row.volume, date: row.date };
   }
 
+  let lastBreadth = null, lastBreadthAt = 0;
+
   async function renderBreadth() {
     const box = $('#breadth-box');
     if (!box) return;
-    const b = await safe(DS.fetchMarketBreadth(), null);
+    let b = await safe(DS.fetchMarketBreadth(), null);
+    let stale = false;
+    if (b) {
+      lastBreadth = b; lastBreadthAt = Date.now();
+    } else if (lastBreadth) {
+      // 源偶发超时：沿用上一份成功数据，避免整块面板和对比图一起消失
+      b = lastBreadth; stale = true;
+    }
     if (!b) { box.innerHTML = '<div class="empty">数据暂不可用</div>'; return; }
 
     const live = !!(b.up || b.down);
@@ -978,6 +987,8 @@
     const cnt = (v) => (live ? v : '--');
 
     box.innerHTML =
+      (stale ? '<div class="breadth-stale">源超时 · 显示 ' +
+        new Date(lastBreadthAt).toTimeString().slice(0, 8) + ' 的数据</div>' : '') +
       '<div style="text-align:center;margin-bottom:4px">' + scoreHtml + '</div>' +
       '<div style="height:10px;border-radius:5px;background:linear-gradient(to right,#12b886,#f2d444,#ff9f43,#ff4d4f);position:relative;margin:10px 0 6px;opacity:' + (live ? '1' : '0.25') + '">' +
         '<div style="position:absolute;left:calc(' + score + '% - 6px);top:-4px;width:12px;height:18px;background:#fff;border-radius:3px;box-shadow:0 0 4px rgba(0,0,0,0.5);display:' + (live ? 'block' : 'none') + '"></div>' +
@@ -1038,8 +1049,7 @@
       return;
     }
     const kind = trendKind;
-    const curVal = kind === 'amount' ? trendState.amount : trendState.volume;
-    if (!curVal) { host.innerHTML = '<div class="bt-empty">暂无数据</div>'; return; }
+    const curVal = (kind === 'amount' ? trendState.amount : trendState.volume) || 0;
     const prev = hist.filter((k) => k.date < trendState.date).slice(-5);
     const bars = prev.map((k) => ({
       date: k.date.slice(5),
