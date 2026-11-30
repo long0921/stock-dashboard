@@ -1032,30 +1032,47 @@
     const bars = prev.map((k) => ({
       date: k.date.slice(5),
       value: kind === 'amount' ? k.amount : k.volume,
+      pct: k.pct || 0,
       tip: k.date + ' ' + fmtFlow(kind, kind === 'amount' ? k.amount : k.volume),
       cur: false
     }));
     bars.push({
       date: trendState.live ? '今日' : trendState.date.slice(5),
       value: curVal,
+      pct: null,
       tip: (trendState.live ? '今日实时（累计）' : trendState.date) + ' ' + fmtFlow(kind, curVal),
       cur: true
     });
 
-    const W = 540, H = 92, padX = 6, padT = 8, padB = 18;
+    const W = 540, H = 96, padX = 6, padT = 10, padB = 18;
     const max = Math.max.apply(null, bars.map((b) => b.value).concat([1]));
     const bw = (W - padX * 2) / bars.length;
     const prevVal = bars.length > 1 ? bars[bars.length - 2].value : 0;
-    const chg = prevVal ? ((curVal - prevVal) / prevVal * 100) : null;
+    const innerH = H - padT - padB;
 
     let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="' + H + '" class="bt-svg">';
+    // 基准线（上日水平），方便一眼看出当日走到哪
+    if (prevVal) {
+      const yr = H - padB - (prevVal / max) * innerH;
+      svg += '<line x1="' + padX + '" y1="' + yr.toFixed(1) + '" x2="' + (W - padX).toFixed(1) +
+        '" y2="' + yr.toFixed(1) + '" stroke="rgba(255,255,255,0.18)" stroke-dasharray="3 4"></line>';
+    }
     bars.forEach((b, i) => {
-      const h = Math.max(2, (b.value / max) * (H - padT - padB));
+      const h = Math.max(2, (b.value / max) * innerH);
       const x = padX + i * bw;
       const y = H - padB - h;
-      svg += '<rect x="' + (x + bw * 0.22).toFixed(1) + '" y="' + y.toFixed(1) +
-        '" width="' + (bw * 0.56).toFixed(1) + '" height="' + h.toFixed(1) +
-        '" rx="2" fill="' + (b.cur ? 'var(--accent)' : 'rgba(255,255,255,0.22)') + '">' +
+      const bx = (x + bw * 0.22).toFixed(1);
+      const bwBar = (bw * 0.56).toFixed(1);
+      if (b.cur && trendState.live && prevVal) {
+        // 盘中：空心柱表示上日总量，实心部分表示今日已完成
+        const hp = Math.max(2, (prevVal / max) * innerH);
+        svg += '<rect x="' + bx + '" y="' + (H - padB - hp).toFixed(1) + '" width="' + bwBar +
+          '" height="' + hp.toFixed(1) + '" rx="2" fill="none" stroke="var(--accent)" stroke-opacity="0.55" stroke-width="1"></rect>';
+      }
+      svg += '<rect x="' + bx + '" y="' + y.toFixed(1) + '" width="' + bwBar +
+        '" height="' + h.toFixed(1) + '" rx="2" fill="' +
+        (b.cur ? 'var(--accent)' : (b.pct >= 0 ? 'var(--up)' : 'var(--down)')) +
+        '" fill-opacity="' + (b.cur ? '1' : '0.55') + '">' +
         '<title>' + b.tip + '</title></rect>';
       svg += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - 5) +
         '" text-anchor="middle" class="bt-tick' + (b.cur ? ' cur' : '') + '">' + b.date + '</text>';
@@ -1067,16 +1084,18 @@
       if (trendState.live) {
         // 盘中为累计值，与整日总量比较只宜显示完成度，不能算涨跌幅
         const ratio = curVal / prevVal * 100;
-        chgHtml = '<span class="bt-chg">已达上日 ' + ratio.toFixed(0) + '%</span>';
+        chgHtml = '<span class="bt-chg">已达上日 ' + ratio.toFixed(0) + '%</span>' +
+          '<span class="bt-prev">上日 ' + C.fmtAmt(prevVal) + (kind === 'volume' ? '手' : '') + '</span>';
       } else {
         const chg = (curVal - prevVal) / prevVal * 100;
         chgHtml = '<span class="bt-chg ' + (chg >= 0 ? 'up' : 'down') + '">较上日 ' +
-          (chg >= 0 ? '+' : '') + chg.toFixed(1) + '%</span>';
+          (chg >= 0 ? '+' : '') + chg.toFixed(1) + '%</span>' +
+          '<span class="bt-prev">上日 ' + C.fmtAmt(prevVal) + (kind === 'volume' ? '手' : '') + '</span>';
       }
     }
     host.innerHTML = '<div class="bt-chg-row">' + chgHtml +
       '<span class="bt-legend"><i></i>当前</span>' +
-      '<span class="bt-hint">点击图可看近 60 日</span></div>' + svg;
+      '<span class="bt-hint">点击看近 60 日</span></div>' + svg;
   }
 
   /* ---------------- 汇率/大宗/加密 ---------------- */
