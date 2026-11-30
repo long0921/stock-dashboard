@@ -952,7 +952,7 @@
         '</div>' +
         '<div class="bf-item" data-history="volume" title="点击查看历史成交量">' +
           '<span class="bf-label">两市成交量' + (prevDate ? '（' + prevDate.slice(5) + '）' : '') + '</span>' +
-          '<b class="bf-value">' + (volume ? C.fmtAmt(volume) : '--') + '</b>' +
+          '<b class="bf-value">' + (volume ? C.fmtAmt(volume) + '手' : '--') + '</b>' +
         '</div>' +
       '</div>';
   }
@@ -1032,6 +1032,11 @@
     renderFlowHistoryChart();
   }
 
+  function fmtFlow(kind, v) {
+    if (!v && v !== 0) return '--';
+    return C.fmtAmt(v) + (kind === 'volume' ? '手' : '元');
+  }
+
   function renderFlowHistoryChart() {
     const box = $('#fh-chart');
     if (!box) return;
@@ -1055,7 +1060,7 @@
         '" width="' + (bw * 0.7).toFixed(1) + '" height="' + h.toFixed(1) +
         '" fill="' + (up ? 'var(--up)' : 'var(--down)') + '" opacity="0.85">' +
         '<title>' + k.date + '  ' + (kind === 'amount' ? '成交额' : '成交量') + ' ' +
-        (v ? C.fmtAmt(v) : '--') + '</title></rect>';
+        fmtFlow(kind, v) + '</title></rect>';
     });
     [0, Math.floor(n / 2), n - 1].forEach((idx) => {
       const x = padL + idx * bw + bw / 2;
@@ -1067,7 +1072,7 @@
     $('#fh-name').textContent = kind === 'amount' ? '两市成交额历史（近60日）' : '两市成交量历史（近60日）';
     box.innerHTML =
       '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="100%" class="cv-svg">' +
-      '<text x="' + padL + '" y="16" class="cv-tick">最新 ' + (lastV ? C.fmtAmt(lastV) : '--') + '</text>' +
+      '<text x="' + padL + '" y="16" class="cv-tick">最新 ' + fmtFlow(kind, lastV) + '</text>' +
       bars + labels + '</svg>';
   }
 
