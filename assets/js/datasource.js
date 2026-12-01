@@ -42,16 +42,57 @@
     'https://41.push2his.eastmoney.com'
   ];
 
+  /**
+   * 多节点并发竞速（原来是一个个排队：每个节点最长 3.5s，五个节点最坏等 17 秒）
+   * - 首选节点立即发出，其余节点各错峰 250ms 发出，谁先回来用谁
+   * - 记住上次成功的节点（hostRank），下次优先用它，减少无效请求
+   * - 单次失败预算 per（≤3s），全部失败才 reject，页面不会长时间空转
+   */
+  const hostRank = {};
+
+  /* 东财熔断：连续失败就临时跳过，让页面先用腾讯出数 */
+  let emFailStreak = 0;
+  let emSkipUntil = 0;
+
   async function jsonpAnywhere(hosts, path, query, timeout) {
-    let lastErr = null;
-    for (let i = 0; i < hosts.length; i++) {
-      try {
-        return await jsonp(hosts[i] + path + '?' + query, 'cb', timeout || 3500);
-      } catch (e) {
-        lastErr = e;
-      }
+    const per = Math.max(1200, Math.min(timeout || 3000, 3000));
+    const order = hosts.slice();
+    const pref = hostRank[path];
+    if (pref) {
+      const i = order.indexOf(pref);
+      if (i > 0) { order.splice(i, 1); order.unshift(pref); }
     }
-    throw lastErr || new Error('全部数据节点不可用');
+    const maxTry = Math.min(order.length, 4);
+
+    return new Promise((resolve, reject) => {
+      let settled = false, fails = 0, lastErr = null;
+      const timers = [];
+      const deadline = setTimeout(() => settle(lastErr || new Error('请求超时')),
+        per + 250 * (maxTry - 1) + 400);
+
+      function settle(err, val) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(deadline);
+        timers.forEach((t) => clearTimeout(t));
+        if (err) reject(err); else resolve(val);
+      }
+
+      order.slice(0, maxTry).forEach((h, i) => {
+        const run = () => {
+          if (settled) return;
+          jsonp(h + path + '?' + query, 'cb', per).then((data) => {
+            hostRank[path] = h;
+            settle(null, data);
+          }).catch((e) => {
+            lastErr = e;
+            fails++;
+            if (fails >= maxTry) settle(lastErr || new Error('全部数据节点不可用'));
+          });
+        };
+        if (i === 0) run(); else timers.push(setTimeout(run, 250 * i));
+      });
+    });
   }
 
   /* ---------------- 基础：JSONP ----------------
@@ -347,6 +388,33 @@
     }).filter((q) => q && q.price !== null);
   }
 
+  /* ---------------- 行情快照缓存 ----------------
+   * 东财节点在本地宽带上频繁被重置，某轮拿不到的代码沿用它上一次的报价，
+   * 并打上 stale 标记（界面据此显示“延迟”而不是整块变“--”）
+   */
+  const quoteCache = {};
+  function putQuotes(list) {
+    (list || []).forEach((q) => {
+      if (q && q.secid && q.price !== null && q.price !== undefined) {
+        quoteCache[q.secid] = { q: q, at: Date.now() };
+      }
+    });
+  }
+  function fillStale(got, items) {
+    let staleAt = 0;
+    items.forEach((it) => {
+      if (got[it.secid]) return;
+      const c = quoteCache[it.secid];
+      if (!c) return;
+      const q = Object.assign({}, c.q);
+      q.stale = true;
+      q.cachedAt = c.at;
+      got[it.secid] = q;
+      if (c.at > staleAt) staleAt = c.at;
+    });
+    return staleAt;
+  }
+
   /** 行情统一入口：东财批量 -> 缺失项逐个补 -> 腾讯 -> 新浪全球指数（日韩兜底） */
   async function fetchQuotes(items) {
     if (!items || !items.length) return { data: [], source: 'none' };
@@ -354,14 +422,23 @@
     const got = {};
     let emReachable = false;
 
-    // 1) 批量请求
-    try {
-      const batch = await fetchEMQuotes(items);
-      emReachable = true;
-      setHealth('em', 'ok');
-      batch.forEach((q) => { if (q.secid) got[q.secid] = q; });
-    } catch (e) {
-      // 网络层不可用（域名不通 / 被限流），不做逐个重试，直接换源
+    // 连续两轮东财都拿不到，就先停用它 60 秒，后续请求直接走腾讯，页面立刻出数
+    if (Date.now() >= emSkipUntil) {
+      // 1) 批量请求
+      try {
+        const batch = await fetchEMQuotes(items);
+        emReachable = true;
+        emFailStreak = 0;
+        setHealth('em', 'ok');
+        batch.forEach((q) => { if (q.secid) got[q.secid] = q; });
+        putQuotes(batch);
+      } catch (e) {
+        // 网络层不可用（域名不通 / 被限流），不做逐个重试，直接换源
+        emFailStreak++;
+        if (emFailStreak >= 2) emSkipUntil = Date.now() + 60000;
+        setHealth('em', 'error');
+      }
+    } else {
       setHealth('em', 'error');
     }
 
@@ -377,8 +454,9 @@
           if (one && one.length && one[0].secid) got[one[0].secid] = one[0];
         } catch (e) { /* 单个失败忽略 */ }
       }
+      const staleAt = fillStale(got, items);
       const list = Object.keys(got).map((k) => got[k]);
-      if (list.length) return { data: list, source: 'em' };
+      if (list.length) return { data: list, source: 'em', staleAt: staleAt };
     }
 
     // 3) 东财整体不可用 -> 腾讯（注意：腾讯没有日韩指数）
@@ -387,6 +465,7 @@
       const tx = await fetchTXQuotes(rest);
       setHealth('tx', 'ok');
       tx.forEach((q) => { if (q.secid) got[q.secid] = q; });
+      putQuotes(tx);
     } catch (e) {
       setHealth('tx', 'error');
     }
@@ -397,21 +476,42 @@
       try {
         const sina = await fetchSinaGlobalQuotes(stillMissing);
         sina.forEach((q) => { if (q.secid) got[q.secid] = q; });
+        putQuotes(sina);
       } catch (e) {
         setHealth('sinaGlobal', 'error');
       }
     }
 
+    const staleAt = fillStale(got, items);
     const all = Object.keys(got).map((k) => got[k]);
     if (!all.length) throw new Error('全部行情源不可用');
-    return { data: all, source: emReachable ? 'em' : 'tx' };
+    return { data: all, source: emReachable ? 'em' : 'tx', staleAt: staleAt };
   }
 
   /* ==========================================================================
    * 2) 排行（板块资金流 / 涨跌幅）
    * ========================================================================== */
 
+  /* 排行缓存：东财被重置时沿用上一份榜单，避免整块变“失败/示例数据” */
+  const rankCache = {};
+
   async function fetchRank(fs, fid, po, limit, fields) {
+    const key = [fs, fid, po, limit, fields || ''].join('|');
+    try {
+      const rows = await fetchRankOnline(fs, fid, po, limit, fields);
+      if (!rows || !rows.length) throw new Error('排行空数据');
+      rankCache[key] = { rows: rows, at: Date.now() };
+      return rows;
+    } catch (e) {
+      const c = rankCache[key];
+      if (c && c.rows.length) {
+        return c.rows.map((r) => Object.assign({}, r, { stale: true, cachedAt: c.at }));
+      }
+      throw e;
+    }
+  }
+
+  async function fetchRankOnline(fs, fid, po, limit, fields) {
     const query = 'pn=1&pz=' + limit + '&po=' + po + '&np=1&fltt=2&invt=2' +
       '&fid=' + fid + '&fs=' + encodeURIComponent(fs) +
       '&fields=' + (fields || 'f12,f14,f2,f3,f62,f184,f104,f105,f207,f222');

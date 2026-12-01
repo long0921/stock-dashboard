@@ -147,7 +147,8 @@
         return '' +
           '<div class="quote-item ' + d + flash + '" data-secid="' + item.secid + '">' +
             '<div class="quote-main">' +
-              '<div class="quote-name">' + C.escapeHtml(q.name || item.name) + '</div>' +
+              '<div class="quote-name">' + C.escapeHtml(q.name || item.name) +
+                (q.stale ? '<span class="stale-tag">延迟</span>' : '') + '</div>' +
               '<div class="quote-price ' + d + '">' + C.fmtNum(q.price) + '</div>' +
               '<div class="quote-chg ' + d + '">' +
                 '<span>' + C.fmtNum(q.change) + '</span>' +
@@ -225,11 +226,21 @@
     }
     C.hBar($(chartSel), picked.data.map(toRow), { mode: 'center' });
     const el = $(subSel);
-    el.textContent = (picked.demo ? '示例数据 · ' : '') + '更新于 ' + nowStr();
-    el.className = picked.demo ? 'panel-sub demo' : 'panel-sub';
+    const first = picked.data[0];
+    if (first && first.stale) {
+      const t = new Date(first.cachedAt || Date.now()).toTimeString().slice(0, 5);
+      el.textContent = '延迟 · ' + t + ' 数据';
+      el.className = 'panel-sub demo';
+    } else {
+      el.textContent = (picked.demo ? '示例数据 · ' : '') + '更新于 ' + nowStr();
+      el.className = picked.demo ? 'panel-sub demo' : 'panel-sub';
+    }
   }
 
-  async function renderRanks() {
+  async function renderRanks(force) {
+    // 板块榜单不需要 5 秒一刷，12 秒一次足够；自动刷新轮询时跳过，手动切换 tab 时强制拉取
+    if (!force && state.lastRankAt && Date.now() - state.lastRankAt < 12000) return;
+    state.lastRankAt = Date.now();
     const type = state.sectorType;
     const flowCfg = CFG.ranks.flow;
     const chgCfg = CFG.ranks.change;
@@ -681,23 +692,23 @@
     bindTabs('#flow-type', 'data-type', (v) => {
       state.sectorType = CFG.sectorTypes.find((t) => t.id === v) || CFG.sectorTypes[0];
       syncTypeTabs(v);
-      renderRanks();
+      renderRanks(true);
     });
     bindTabs('#change-type', 'data-type', (v) => {
       state.sectorType = CFG.sectorTypes.find((t) => t.id === v) || CFG.sectorTypes[0];
       syncTypeTabs(v);
-      renderRanks();
+      renderRanks(true);
     });
 
     // 流入 / 流出
     bindTabs('#flow-dir', 'data-dir', (v) => {
       state.flowDir = parseInt(v, 10);
-      renderRanks();
+      renderRanks(true);
     });
     // 涨幅 / 跌幅
     bindTabs('#change-dir', 'data-dir', (v) => {
       state.changeDir = parseInt(v, 10);
-      renderRanks();
+      renderRanks(true);
     });
 
     // 自选股添加
