@@ -50,9 +50,19 @@
    */
   const hostRank = {};
 
-  /* 东财熔断：连续失败就临时跳过，让页面先用腾讯出数 */
+  /* 东财熔断：连续失败就临时跳过，让页面先用腾讯出数
+   * 熔断时间落盘，刷新页面也不会再去撞一个已知不通的节点
+   */
   let emFailStreak = 0;
   let emSkipUntil = 0;
+  try {
+    const v = parseInt(localStorage.getItem('dash-em-skip') || '0', 10);
+    if (v && Date.now() < v) emSkipUntil = v;
+  } catch (e) { /* 忽略 */ }
+  function tripEM(cooldown) {
+    emSkipUntil = Date.now() + cooldown;
+    try { localStorage.setItem('dash-em-skip', String(emSkipUntil)); } catch (e) { /* 忽略 */ }
+  }
 
   async function jsonpAnywhere(hosts, path, query, timeout) {
     const per = Math.max(1200, Math.min(timeout || 3000, 3000));
@@ -399,6 +409,7 @@
         quoteCache[q.secid] = { q: q, at: Date.now() };
       }
     });
+    persist();
   }
   function fillStale(got, items) {
     let staleAt = 0;
@@ -429,13 +440,15 @@
         const batch = await fetchEMQuotes(items);
         emReachable = true;
         emFailStreak = 0;
+        emSkipUntil = 0;
+        try { localStorage.removeItem('dash-em-skip'); } catch (e) { /* 忽略 */ }
         setHealth('em', 'ok');
         batch.forEach((q) => { if (q.secid) got[q.secid] = q; });
         putQuotes(batch);
       } catch (e) {
         // 网络层不可用（域名不通 / 被限流），不做逐个重试，直接换源
         emFailStreak++;
-        if (emFailStreak >= 2) emSkipUntil = Date.now() + 60000;
+        if (emFailStreak >= 2) tripEM(60000);
         setHealth('em', 'error');
       }
     } else {
@@ -495,12 +508,46 @@
   /* 排行缓存：东财被重置时沿用上一份榜单，避免整块变“失败/示例数据” */
   const rankCache = {};
 
+  /* ---------------- 快照落盘 ----------------
+   * 刷新/重开页面时先把上次的数据显示出来（标“延迟”），再等新数据覆盖，
+   * 避免一打开就是一片“暂缺 / 数据暂不可用”。
+   */
+  const LS_QUOTE = 'dash-quote-cache';
+  const LS_RANK = 'dash-rank-cache';
+  const LS_TTL = 12 * 60 * 60 * 1000;
+  let persistTimer = null;
+
+  function persist() {
+    if (persistTimer) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      try {
+        localStorage.setItem(LS_QUOTE, JSON.stringify(quoteCache));
+        localStorage.setItem(LS_RANK, JSON.stringify(rankCache));
+      } catch (e) { /* 配额满或隐私模式，忽略 */ }
+    }, 1200);
+  }
+
+  function hydrate() {
+    try {
+      const q = JSON.parse(localStorage.getItem(LS_QUOTE) || '{}');
+      Object.keys(q).forEach((k) => {
+        if (q[k] && q[k].at && q[k].q && Date.now() - q[k].at < LS_TTL) quoteCache[k] = q[k];
+      });
+      const r = JSON.parse(localStorage.getItem(LS_RANK) || '{}');
+      Object.keys(r).forEach((k) => {
+        if (r[k] && r[k].at && r[k].rows && Date.now() - r[k].at < LS_TTL) rankCache[k] = r[k];
+      });
+    } catch (e) { /* 忽略 */ }
+  }
+
   async function fetchRank(fs, fid, po, limit, fields) {
     const key = [fs, fid, po, limit, fields || ''].join('|');
     try {
       const rows = await fetchRankOnline(fs, fid, po, limit, fields);
       if (!rows || !rows.length) throw new Error('排行空数据');
       rankCache[key] = { rows: rows, at: Date.now() };
+      persist();
       return rows;
     } catch (e) {
       const c = rankCache[key];
@@ -895,6 +942,8 @@
   }
 
   /* ---------------- 导出 ---------------- */
+  hydrate();
+
   window.DataSource = {
     fetchQuotes: fetchQuotes,
     fetchRank: fetchRank,

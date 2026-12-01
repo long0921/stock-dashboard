@@ -964,6 +964,16 @@
   }
 
   let lastBreadth = null, lastBreadthAt = 0;
+  // 打开页面先把上一份成功数据摆出来（标“延迟”），不让面板先空一轮
+  try {
+    const raw = localStorage.getItem('dash-breadth');
+    if (raw) {
+      const o = JSON.parse(raw);
+      if (o && o.b && o.at && Date.now() - o.at < 12 * 3600 * 1000) {
+        lastBreadth = o.b; lastBreadthAt = o.at;
+      }
+    }
+  } catch (e) { /* 忽略 */ }
 
   async function renderBreadth() {
     const box = $('#breadth-box');
@@ -972,6 +982,7 @@
     let stale = false;
     if (b) {
       lastBreadth = b; lastBreadthAt = Date.now();
+      try { localStorage.setItem('dash-breadth', JSON.stringify({ b: b, at: lastBreadthAt })); } catch (e) {}
     } else if (lastBreadth) {
       // 源偶发超时：沿用上一份成功数据，避免整块面板和对比图一起消失
       b = lastBreadth; stale = true;
