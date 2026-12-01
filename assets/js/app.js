@@ -979,9 +979,22 @@
     const box = $('#breadth-box');
     if (!box) return;
     let b = await safe(DS.fetchMarketBreadth(), null);
-    let stale = false;
-    if (b) {
+    let stale = false, countsStale = false;
+    if (b && (b.up === null || b.up === undefined)) {
+      // 只有腾讯的量额可用：家数沿用上一次成功值
+      if (lastBreadth && lastBreadth.up) {
+        b = Object.assign({}, b, { up: lastBreadth.up, down: lastBreadth.down, flat: lastBreadth.flat });
+        countsStale = true;
+      } else {
+        b = null;
+      }
+    }
+    if (b && !countsStale) {
       lastBreadth = b; lastBreadthAt = Date.now();
+      try { localStorage.setItem('dash-breadth', JSON.stringify({ b: b, at: lastBreadthAt })); } catch (e) {}
+    } else if (b && countsStale) {
+      // 量额是新的，家数时间保持不变
+      lastBreadth = b;
       try { localStorage.setItem('dash-breadth', JSON.stringify({ b: b, at: lastBreadthAt })); } catch (e) {}
     } else if (lastBreadth) {
       // 源偶发超时：沿用上一份成功数据，避免整块面板和对比图一起消失
@@ -1008,9 +1021,15 @@
       : '<span style="font-size:20px;font-weight:600;color:var(--muted)">开盘后更新</span>';
     const cnt = (v) => (live ? v : '--');
 
+    const staleTime = new Date(lastBreadthAt).toTimeString().slice(0, 8);
+    const staleNote = stale
+      ? '<div class="breadth-stale">源超时 · 显示 ' + staleTime + ' 的数据</div>'
+      : countsStale
+        ? '<div class="breadth-stale">成交额实时 · 家数沿用 ' + staleTime + '</div>'
+        : '';
+
     box.innerHTML =
-      (stale ? '<div class="breadth-stale">源超时 · 显示 ' +
-        new Date(lastBreadthAt).toTimeString().slice(0, 8) + ' 的数据</div>' : '') +
+      staleNote +
       '<div style="text-align:center;margin-bottom:4px">' + scoreHtml + '</div>' +
       '<div style="height:10px;border-radius:5px;background:linear-gradient(to right,#12b886,#f2d444,#ff9f43,#ff4d4f);position:relative;margin:10px 0 6px;opacity:' + (live ? '1' : '0.25') + '">' +
         '<div style="position:absolute;left:calc(' + score + '% - 6px);top:-4px;width:12px;height:18px;background:#fff;border-radius:3px;box-shadow:0 0 4px rgba(0,0,0,0.5);display:' + (live ? 'block' : 'none') + '"></div>' +

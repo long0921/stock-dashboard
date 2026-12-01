@@ -876,8 +876,27 @@
   }
 
   /* ---------------- 涨跌家数 / 市场情绪 ---------------- */
+  /** 腾讯指数行情自带成交额/成交量：东财不通时用它保住两市量额（家数仍只能靠东财） */
+  async function fetchTXIndexFlow() {
+    const raw = await loadScriptVars(CFG.endpoints.txQuote + 'sh000001,sz399001', ['sh000001', 'sz399001']);
+    let amount = 0, volume = 0, got = 0;
+    ['sh000001', 'sz399001'].forEach((k) => {
+      const v = raw[k];
+      if (!v) return;
+      const f = v.split('~');
+      const combo = typeof f[35] === 'string' && f[35].indexOf('/') > -1 ? f[35].split('/') : null;
+      const vol = combo ? num(combo[1]) : num(f[6]);
+      const amt = combo ? num(combo[2]) : null;
+      if (vol) { volume += vol; got++; }
+      if (amt) amount += amt;
+    });
+    if (!got) throw new Error('腾讯指数无量能数据');
+    return { amount: amount, volume: volume };
+  }
+
   async function fetchMarketBreadth() {
     const query = 'fields=f12,f13,f14,f104,f105,f106,f5,f6&secids=1.000001,0.399001,0.399006&ut=fa5fd1943c7b386f172d6893dbfba10b';
+    if (Date.now() < emSkipUntil) return await fetchBreadthViaTX();
     try {
       const res = await jsonpAnywhere(
         hostsFor(CFG.endpoints.emQuote, EM_HOSTS),
@@ -895,7 +914,16 @@
           volume += num(r.f5) || 0;
         }
       });
-      return { up: up, down: down, flat: flat, amount: amount, volume: volume };
+      return { up: up, down: down, flat: flat, amount: amount, volume: volume, source: 'em' };
+    } catch (e) { return await fetchBreadthViaTX(); }
+  }
+
+  /** 东财拿不到时：量额用腾讯，家数返回 null（由界面沿用上一次的家数） */
+  async function fetchBreadthViaTX() {
+    try {
+      const f = await fetchTXIndexFlow();
+      if (!f.amount && !f.volume) return null;
+      return { up: null, down: null, flat: null, amount: f.amount, volume: f.volume, source: 'tx' };
     } catch (e) { return null; }
   }
 
