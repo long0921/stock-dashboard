@@ -896,7 +896,7 @@
 
   async function fetchMarketBreadth() {
     const query = 'fields=f12,f13,f14,f104,f105,f106,f5,f6&secids=1.000001,0.399001,0.399006&ut=fa5fd1943c7b386f172d6893dbfba10b';
-    if (Date.now() < emSkipUntil) return await fetchBreadthViaTX();
+    if (Date.now() < emSkipUntil) return await fetchBreadthFallback();
     try {
       const res = await jsonpAnywhere(
         hostsFor(CFG.endpoints.emQuote, EM_HOSTS),
@@ -915,16 +915,42 @@
         }
       });
       return { up: up, down: down, flat: flat, amount: amount, volume: volume, source: 'em' };
-    } catch (e) { return await fetchBreadthViaTX(); }
+    } catch (e) { return await fetchBreadthFallback(); }
   }
 
-  /** 东财拿不到时：量额用腾讯，家数返回 null（由界面沿用上一次的家数） */
-  async function fetchBreadthViaTX() {
-    try {
-      const f = await fetchTXIndexFlow();
-      if (!f.amount && !f.volume) return null;
-      return { up: null, down: null, flat: null, amount: f.amount, volume: f.volume, source: 'tx' };
-    } catch (e) { return null; }
+  /** 东财涨跌分布接口（push2ex 节点，与常被重置的 push2 不同节点）：
+   *  返回按涨跌幅区间分桶的股票只数，汇总即得上涨/平盘/下跌家数 */
+  async function fetchBreadthDistribution() {
+    const q = 'ut=7eea3edcaed734bea9cbfc24409ed989&dpt=wz.ztzt';
+    const res = await jsonp('https://push2ex.eastmoney.com/getTopicZDFenBu?' + q, 'cb', 2500);
+    const fb = res && res.data && res.data.fenbu;
+    if (!fb || !fb.length) throw new Error('涨跌分布为空');
+    let up = 0, down = 0, flat = 0;
+    fb.forEach((row) => {
+      Object.keys(row).forEach((k) => {
+        const n = parseInt(k, 10);
+        const v = num(row[k]) || 0;
+        if (n > 0) up += v;
+        else if (n < 0) down += v;
+        else flat += v;
+      });
+    });
+    if (!up && !down) throw new Error('涨跌分布无有效计数');
+    return { up: up, down: down, flat: flat, date: res.data.qdate || null };
+  }
+
+  /** 东财 push2 拿不到时：家数走涨跌分布，量额走腾讯指数，两者并行拿 */
+  async function fetchBreadthFallback() {
+    const out = { up: null, down: null, flat: null, amount: null, volume: null, source: 'fallback' };
+    const [dist, flow] = await Promise.all([
+      fetchBreadthDistribution().catch(() => null),
+      fetchTXIndexFlow().catch(() => null)
+    ]);
+    if (dist) { out.up = dist.up; out.down = dist.down; out.flat = dist.flat; }
+    if (flow) { out.amount = flow.amount; out.volume = flow.volume; }
+    if (out.up === null && out.amount === null) return null;
+    out.partial = !(dist && flow);
+    return out;
   }
 
   /* ---------------- 北向资金 ---------------- */

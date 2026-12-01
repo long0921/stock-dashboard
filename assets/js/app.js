@@ -1030,7 +1030,9 @@
         ? '<div class="breadth-stale">成交额实时 · 家数沿用 ' + staleTime + '</div>'
         : countsMissing
           ? '<div class="breadth-stale">东财源不通 · 量额来自腾讯，涨跌家数暂缺</div>'
-          : '';
+          : b.source === 'fallback'
+            ? '<div class="breadth-stale">备用源 · 家数（涨跌分布）+ 量额（腾讯）</div>'
+            : '';
 
     box.innerHTML =
       staleNote +
