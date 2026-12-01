@@ -979,14 +979,14 @@
     const box = $('#breadth-box');
     if (!box) return;
     let b = await safe(DS.fetchMarketBreadth(), null);
-    let stale = false, countsStale = false;
+    let stale = false, countsStale = false, countsMissing = false;
     if (b && (b.up === null || b.up === undefined)) {
-      // 只有腾讯的量额可用：家数沿用上一次成功值
+      // 只有腾讯的量额可用：家数沿用上一次成功值；连上次都没有就只显示量额
       if (lastBreadth && lastBreadth.up) {
         b = Object.assign({}, b, { up: lastBreadth.up, down: lastBreadth.down, flat: lastBreadth.flat });
         countsStale = true;
       } else {
-        b = null;
+        countsMissing = true;
       }
     }
     if (b && !countsStale) {
@@ -1018,7 +1018,9 @@
     const scoreHtml = live
       ? '<span style="font-size:30px;font-weight:700;color:' + color + '">' + score.toFixed(0) + '</span>' +
         '<span style="color:var(--muted);font-size:12px;margin-left:6px">/100 情绪温度</span>'
-      : '<span style="font-size:20px;font-weight:600;color:var(--muted)">开盘后更新</span>';
+      : countsMissing
+        ? '<span style="font-size:16px;font-weight:600;color:var(--muted)">涨跌家数暂缺</span>'
+        : '<span style="font-size:20px;font-weight:600;color:var(--muted)">开盘后更新</span>';
     const cnt = (v) => (live ? v : '--');
 
     const staleTime = new Date(lastBreadthAt).toTimeString().slice(0, 8);
@@ -1026,7 +1028,9 @@
       ? '<div class="breadth-stale">源超时 · 显示 ' + staleTime + ' 的数据</div>'
       : countsStale
         ? '<div class="breadth-stale">成交额实时 · 家数沿用 ' + staleTime + '</div>'
-        : '';
+        : countsMissing
+          ? '<div class="breadth-stale">东财源不通 · 量额来自腾讯，涨跌家数暂缺</div>'
+          : '';
 
     box.innerHTML =
       staleNote +
