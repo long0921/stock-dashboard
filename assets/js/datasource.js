@@ -904,15 +904,15 @@
       const rows = (res && res.data && res.data.diff) || [];
       let up = 0, down = 0, flat = 0, amount = 0, volume = 0;
       rows.forEach((r) => {
+        // 只合计沪市(1.000001)+深市(0.399001)：创业板指(0.399006)是深市子集，
+        // 一起加会把 1300 多只创业板股票重复计一次
+        const sid = (r.f13 !== undefined && r.f13 !== null ? r.f13 + '.' + r.f12 : '');
+        if (sid !== '1.000001' && sid !== '0.399001') return;
         up += num(r.f104) || 0;
         down += num(r.f105) || 0;
         flat += num(r.f106) || 0;
-        // 成交额/成交量只合计沪市(1.000001)与深市(0.399001)，创业板指不重复计入
-        const sid = (r.f13 !== undefined && r.f13 !== null ? r.f13 + '.' + r.f12 : '');
-        if (sid === '1.000001' || sid === '0.399001') {
-          amount += num(r.f6) || 0;
-          volume += num(r.f5) || 0;
-        }
+        amount += num(r.f6) || 0;
+        volume += num(r.f5) || 0;
       });
       return { up: up, down: down, flat: flat, amount: amount, volume: volume, source: 'em' };
     } catch (e) { return await fetchBreadthFallback(); }
