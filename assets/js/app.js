@@ -1032,14 +1032,16 @@
 
   /* ---------------- 市场情绪温度计 ---------------- */
   // 两市日线量额缓存：弹窗与内嵌对比图共用，10 分钟内不重复请求
-  const flowCache = { at: 0, data: [], busy: null };
+  const flowCache = { at: 0, data: [], busy: null, hasAmount: false, retryAt: 0 };
   const FLOW_TTL = 10 * 60 * 1000;
+  const FLOW_RETRY = 20 * 1000;   // 拉失败/无量额时 20 秒后再试，别每 5 秒空转
   let trendKind = 'amount';
 
   /** 拉取沪市 + 深市近 60 日日线并按日期合并成两市的量/额 */
   async function fetchFlowHistory(force) {
-    if (!force && flowCache.data.length && Date.now() - flowCache.at < FLOW_TTL) return flowCache.data;
+    if (!force && flowCache.data.length && flowCache.hasAmount && Date.now() - flowCache.at < FLOW_TTL) return flowCache.data;
     if (flowCache.busy) return flowCache.busy;
+    if (!force && Date.now() < flowCache.retryAt) return flowCache.data;
     flowCache.busy = (async () => {
       const both = await safe(Promise.all([
         DS.fetchKline('1.000001', 101, 60),
@@ -1050,7 +1052,7 @@
       if (sh.length) {
         const szMap = {};
         sz.forEach((k) => { szMap[k.date] = k; });
-        flowCache.data = sh.map((k) => {
+        const merged = sh.map((k) => {
           const s = szMap[k.date];
           return {
             date: k.date,
@@ -1059,8 +1061,14 @@
             volume: (k.volume || 0) + (s ? (s.volume || 0) : 0)
           };
         }).filter((k) => k.amount > 0 || k.volume > 0);
-        flowCache.at = Date.now();
+        if (merged.length) {
+          flowCache.data = merged;
+          flowCache.at = Date.now();
+          // 老腾讯 fqkline 没有成交额列：这种情况不算成功，20 秒后重试
+          flowCache.hasAmount = merged.some((k) => k.amount > 0);
+        }
       }
+      if (!flowCache.hasAmount) flowCache.retryAt = Date.now() + FLOW_RETRY;
       flowCache.busy = null;
       return flowCache.data;
     })();
@@ -1204,11 +1212,21 @@
     const host = $('#bt-body');
     if (!host) return;
     const hist = flowCache.data;
+    // 历史还没拿到 / 只有量没有额：主动补拉一次（内部有 20 秒退避，不会每 5 秒空转）
+    if (!hist.length || !flowCache.hasAmount) {
+      fetchFlowHistory(false).then(() => {
+        if (flowCache.data.length && flowCache.hasAmount) renderFlowTrend();
+      }).catch(() => {});
+    }
     if (!hist.length) {
       host.innerHTML = '<div class="bt-empty">历史数据加载中…</div>';
       return;
     }
     const kind = trendKind;
+    if (kind === 'amount' && !flowCache.hasAmount) {
+      host.innerHTML = '<div class="bt-empty">历史成交额暂不可用（主源与备用源均未返回成交额）</div>';
+      return;
+    }
     const curVal = (kind === 'amount' ? trendState.amount : trendState.volume) || 0;
     const prev = hist.filter((k) => k.date < trendState.date).slice(-5);
     const bars = prev.map((k) => ({

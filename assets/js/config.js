@@ -37,7 +37,9 @@ window.DASH_CONFIG = {
     txQuote: 'https://qt.gtimg.cn/q=',
     // 腾讯财经：备用 K 线 / 分时（东财历史节点不通时自动降级）
     // 注意这三个接口的响应是 "变量名={json}" 赋值语句，靠 _var 参数指定变量名
-    txKline: 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get',   // A股/港股 日/周/月 K
+    txKline: 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get',   // A股/港股 日/周/月 K（无成交额）
+    // 新版 K 线：比 fqkline 多一列成交额（万元），温度计的历史量额只能靠它
+    txKlineNew: 'https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get',
     txKlineUs: 'https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get', // 美股 日/周/月 K（fqkline 对美股只回 1 根）
     txKlineMin: 'https://ifzq.gtimg.cn/appstock/app/kline/mkline',   // 分钟 K
     // 注意：web.ifzq.gtimg.cn 的 /minute/query 已返回 501，分时统一走 ifzq 主机

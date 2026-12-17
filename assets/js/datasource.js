@@ -739,22 +739,12 @@
   }
 
   /**
-   * 腾讯 K 线：fqkline（日/周/月）与 mkline（分钟）
-   * 返回 [日期, 开, 收, 高, 低, 量, ...]，量单位与东财不同但只影响 tooltip 文案
+   * 腾讯 K 线：newfqkline / fqkline（日/周/月）与 mkline（分钟）
+   * 返回 [日期, 开, 收, 高, 低, 量, ...]；newfqkline 的第 9 列是成交额（万元）
    */
   const TX_KLT = { 101: 'day', 102: 'week', 103: 'month', 5: 'm5', 15: 'm15', 30: 'm30', 60: 'm60' };
 
-  async function fetchTXKline(secid, klt, lmt) {
-    const code = txSymbolOf(secid);
-    if (!code) throw new Error('该标的无腾讯 K 线（日韩指数仅东财提供）');
-    const k = TX_KLT[klt] || 'day';
-    const n = lmt || 120;
-    const isUs = /^us/.test(code);
-    // 美股的 fqkline 只回最近 1 根，必须走 usfqkline 才有完整历史
-    const url = k.charAt(0) === 'm'
-      ? CFG.endpoints.txKlineMin + '?param=' + code + ',' + k + ',,' + n
-      : (isUs ? CFG.endpoints.txKlineUs : CFG.endpoints.txKline) + '?param=' + code + ',' + k + ',,,' + n + ',qfq';
-    const res = await loadTxVar(url, 8000);
+  function parseTxKline(res, code, k, withAmount) {
     const d = res.data && res.data[code];
     const arr = (d && (d[k] || d['qfq' + k])) || [];
     if (!arr.length) throw new Error('腾讯 K 线为空');
@@ -765,17 +755,49 @@
       const open = num(r[1]), high = num(r[3]), low = num(r[4]);
       const prev = out.length ? out[out.length - 1].close : null;
       const change = prev !== null ? close - prev : null;
+      // newfqkline 第 9 列成交额单位是「万元」，东财口径是「元」，统一成元
+      const amtWan = withAmount ? num(r[8]) : null;
       out.push({
         // 分钟线日期形如 "202610201130"，补成 "2026-10-20 11:30" 便于阅读
         date: String(r[0]).replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3 $4:$5'),
         open: open, close: close, high: high, low: low,
-        volume: num(r[5]), amount: null,
+        volume: num(r[5]),
+        amount: amtWan === null ? null : amtWan * 10000,
         amplitude: (prev && high !== null && low !== null) ? (high - low) / prev * 100 : null,
         pct: (prev && change !== null) ? change / prev * 100 : null,
         change: change, turnover: null
       });
     });
     return out;
+  }
+
+  async function fetchTXKline(secid, klt, lmt) {
+    const code = txSymbolOf(secid);
+    if (!code) throw new Error('该标的无腾讯 K 线（日韩指数仅东财提供）');
+    const k = TX_KLT[klt] || 'day';
+    const n = lmt || 120;
+    const isUs = /^us/.test(code);
+    const q = '?param=' + code + ',' + k + ',,,' + n + ',qfq';
+
+    // 分钟线只有 mkline，且没有成交额列
+    if (k.charAt(0) === 'm') {
+      const res = await loadTxVar(CFG.endpoints.txKlineMin + '?param=' + code + ',' + k + ',,' + n, 8000);
+      return parseTxKline(res, code, k, false);
+    }
+    // 美股的 fqkline 只回最近 1 根，必须走 usfqkline 才有完整历史
+    if (isUs) {
+      const res = await loadTxVar(CFG.endpoints.txKlineUs + q, 8000);
+      return parseTxKline(res, code, k, false);
+    }
+    // A 股 / 港股：优先 newfqkline（带成交额，温度计的历史量额只能靠它），
+    // 该节点不通再退回老 fqkline（没有成交额列，amount 为 null）
+    try {
+      const res = await loadTxVar(CFG.endpoints.txKlineNew + q, 8000);
+      return parseTxKline(res, code, k, true);
+    } catch (e) {
+      const res = await loadTxVar(CFG.endpoints.txKline + q, 8000);
+      return parseTxKline(res, code, k, false);
+    }
   }
 
   /** 资金流历史：主力 / 超大单 / 大单 / 中单 / 小单 净流入（仅东财有，失败快速返回空，不拖累 K 线渲染） */
