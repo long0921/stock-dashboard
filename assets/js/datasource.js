@@ -433,11 +433,25 @@
     const got = {};
     let emReachable = false;
 
+    // 0) 指定了 preferTx 的（美股）：先用腾讯，避免东财把「纳斯达克100」当成综指返回
+    const txFirst = items.filter((i) => i.preferTx);
+    const emItems = items.filter((i) => !i.preferTx);
+    if (txFirst.length) {
+      try {
+        const tx0 = await fetchTXQuotes(txFirst);
+        setHealth('tx', 'ok');
+        tx0.forEach((q) => { if (q.secid) got[q.secid] = q; });
+        putQuotes(tx0);
+      } catch (e) {
+        setHealth('tx', 'error');
+      }
+    }
+
     // 连续两轮东财都拿不到，就先停用它 60 秒，后续请求直接走腾讯，页面立刻出数
-    if (Date.now() >= emSkipUntil) {
+    if (Date.now() >= emSkipUntil && emItems.length) {
       // 1) 批量请求
       try {
-        const batch = await fetchEMQuotes(items);
+        const batch = await fetchEMQuotes(emItems);
         emReachable = true;
         emFailStreak = 0;
         emSkipUntil = 0;
@@ -662,7 +676,9 @@
   async function fetchTXTrends(secid, preClose) {
     const code = txSymbolOf(secid);
     if (!code) throw new Error('该标的无腾讯分时（日韩指数仅东财提供）');
-    const res = await loadTxVar(CFG.endpoints.txMinute + '?code=' + code, 8000);
+    // 美股分时是独立路径（/usMinute/query），用 A 股那套 /minute/query 只会回一根
+    const base = /^us/.test(code) ? CFG.endpoints.txMinuteUs : CFG.endpoints.txMinute;
+    const res = await loadTxVar(base + '?code=' + code, 8000);
     const d = res.data && res.data[code];
     const arr = d && d.data && d.data.data;
     if (!arr || !arr.length) throw new Error('腾讯分时为空');
@@ -733,9 +749,11 @@
     if (!code) throw new Error('该标的无腾讯 K 线（日韩指数仅东财提供）');
     const k = TX_KLT[klt] || 'day';
     const n = lmt || 120;
+    const isUs = /^us/.test(code);
+    // 美股的 fqkline 只回最近 1 根，必须走 usfqkline 才有完整历史
     const url = k.charAt(0) === 'm'
       ? CFG.endpoints.txKlineMin + '?param=' + code + ',' + k + ',,' + n
-      : CFG.endpoints.txKline + '?param=' + code + ',' + k + ',,,' + n + ',qfq';
+      : (isUs ? CFG.endpoints.txKlineUs : CFG.endpoints.txKline) + '?param=' + code + ',' + k + ',,,' + n + ',qfq';
     const res = await loadTxVar(url, 8000);
     const d = res.data && res.data[code];
     const arr = (d && (d[k] || d['qfq' + k])) || [];

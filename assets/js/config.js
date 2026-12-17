@@ -37,9 +37,12 @@ window.DASH_CONFIG = {
     txQuote: 'https://qt.gtimg.cn/q=',
     // 腾讯财经：备用 K 线 / 分时（东财历史节点不通时自动降级）
     // 注意这三个接口的响应是 "变量名={json}" 赋值语句，靠 _var 参数指定变量名
-    txKline: 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get',   // 日/周/月 K
+    txKline: 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get',   // A股/港股 日/周/月 K
+    txKlineUs: 'https://web.ifzq.gtimg.cn/appstock/app/usfqkline/get', // 美股 日/周/月 K（fqkline 对美股只回 1 根）
     txKlineMin: 'https://ifzq.gtimg.cn/appstock/app/kline/mkline',   // 分钟 K
-    txMinute: 'https://web.ifzq.gtimg.cn/appstock/app/minute/query', // 当日分时
+    // 注意：web.ifzq.gtimg.cn 的 /minute/query 已返回 501，分时统一走 ifzq 主机
+    txMinute: 'https://ifzq.gtimg.cn/appstock/app/minute/query',      // A股/港股 当日分时
+    txMinuteUs: 'https://ifzq.gtimg.cn/appstock/app/usMinute/query',  // 美股 当日分时
     // 新浪财经 7x24 全球直播（财经快讯）
     sinaNews: 'https://zhibo.sina.com.cn/api/zhibo/feed',
     // 新浪全球指数实时（日经/KOSPI，file:// 下 Referer 校验可能 403，开代理或 http 打开时生效）
@@ -81,6 +84,19 @@ window.DASH_CONFIG = {
       flag: '🇺🇸',
       tz: 'America/New_York',
       session: [[9, 30], [16, 0]],
+      /* 纳斯达克 23/5（美东 2026-12-06 起）：日间 04:00–20:00，隔夜 21:00–04:00，20:00–21:00 维护。
+       * 腾讯 / 东财 的免费行情只覆盖常规时段，盘前、夜盘的指数报价拿不到，
+       * 所以这里如实标出所处时段，数值仍是最近一次收盘价。
+       */
+      states: [
+        { f: [4, 0], t: [9, 30], s: 'pre' },
+        { f: [9, 30], t: [16, 0], s: 'trading' },
+        { f: [16, 0], t: [20, 0], s: 'post' },
+        { f: [21, 0], t: [4, 0], s: 'night' }
+      ],
+      extendNote: '纳斯达克 23/5 · 夜盘无免费报价，显示最近收盘',
+      // 美股报价优先用腾讯：东财 100.NDX 返回的是纳指综指口径，会把「纳斯达克100」标成综指的数
+      preferTx: true,
       core: [
         { secid: '100.DJIA', name: '道琼斯' },
         { secid: '100.NDX', name: '纳斯达克100' },

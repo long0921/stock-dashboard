@@ -110,8 +110,17 @@ a:hover { text-decoration: underline; }
 }
 .dot.trading, .dot.ok { background: var(--up); box-shadow: 0 0 8px rgba(255, 77, 79, 0.6); }
 .dot.break, .dot.warn { background: var(--warn); }
+.dot.pre, .dot.post, .dot.night { background: #8a6b1f; box-shadow: 0 0 6px rgba(240, 190, 80, 0.45); }
 .dot.closed, .dot.error { background: #4b5162; }
 .dot.unknown { background: var(--muted); }
+
+/* 盘前 / 盘后 / 夜盘说明：免费源不覆盖这些时段，数值沿用最近收盘 */
+.group-note {
+  font-size: 11px;
+  color: #b58a3a;
+  padding: 2px 12px 6px;
+  line-height: 1.4;
+}
 
 .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 

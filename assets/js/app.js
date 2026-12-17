@@ -64,11 +64,22 @@
     } catch (e) { return '--:--:--'; }
   }
 
-  /** 判断市场状态：trading / break / closed */
+  /** 判断市场状态：trading / break / closed，以及 23/5 市场的 pre / post / night */
   function marketState(group) {
     const p = tzParts(group.tz);
     if (p.weekday === 'Sat' || p.weekday === 'Sun') return 'closed';
     const mins = p.hour * 60 + p.minute;
+    // 支持跨午夜的时段表（如纳斯达克隔夜 21:00–04:00）
+    if (group.states && group.states.length) {
+      for (let i = 0; i < group.states.length; i++) {
+        const s = group.states[i];
+        const a = s.f[0] * 60 + s.f[1];
+        const b = s.t[0] * 60 + s.t[1];
+        const inRange = a <= b ? (mins >= a && mins < b) : (mins >= a || mins < b);
+        if (inRange) return s.s;
+      }
+      return 'closed';
+    }
     const segs = [];
     for (let i = 0; i < group.session.length; i += 2) {
       segs.push([group.session[i][0] * 60 + group.session[i][1],
@@ -82,7 +93,10 @@
     return 'closed';
   }
 
-  const STATE_TEXT = { trading: '交易中', break: '午休', closed: '休市' };
+  const STATE_TEXT = {
+    trading: '交易中', break: '午休', closed: '休市',
+    pre: '盘前', post: '盘后', night: '夜盘'
+  };
 
   /* ==========================================================================
    * 板块一：全球指数
@@ -96,8 +110,9 @@
     const coreItems = [];
     const extraItems = [];
     CFG.indexGroups.forEach((g) => {
-      coreItems.push.apply(coreItems, g.core);
-      extraItems.push.apply(extraItems, g.extra);
+      const mark = (list) => list.map((i) => (g.preferTx ? Object.assign({ preferTx: true }, i) : i));
+      coreItems.push.apply(coreItems, mark(g.core));
+      extraItems.push.apply(extraItems, mark(g.extra));
     });
 
     const results = await Promise.all([
@@ -147,7 +162,7 @@
         return '' +
           '<div class="quote-item ' + d + flash + '" data-secid="' + item.secid + '">' +
             '<div class="quote-main">' +
-              '<div class="quote-name">' + C.escapeHtml(q.name || item.name) +
+              '<div class="quote-name">' + C.escapeHtml(item.name || q.name) +
                 (q.stale ? '<span class="stale-tag">延迟</span>' : '') + '</div>' +
               '<div class="quote-price ' + d + '">' + C.fmtNum(q.price) + '</div>' +
               '<div class="quote-chg ' + d + '">' +
@@ -159,6 +174,10 @@
           '</div>';
       }).join('');
 
+      // 盘前 / 盘后 / 夜盘：免费行情不覆盖这些时段，明确说明数值是最近收盘
+      const ext = (g.extendNote && (st === 'pre' || st === 'post' || st === 'night'))
+        ? '<div class="group-note">' + C.escapeHtml(g.extendNote) + '</div>' : '';
+
       return '' +
         '<div class="index-group">' +
           '<div class="group-head">' +
@@ -168,6 +187,7 @@
               '<span class="group-time">' + localTime(g.tz) + '</span>' +
             '</span>' +
           '</div>' +
+          ext +
           '<div class="group-body">' + (rows || '<div class="empty">暂无数据</div>') + '</div>' +
         '</div>';
     }).join('');
@@ -450,7 +470,10 @@
   /* ==========================================================================
    * 详情面板：K 线 / 分时 / 成交量 / 资金流 / 关键数据
    * ========================================================================== */
-  const detail = { secid: null, name: null, period: 'trend', busy: false, lastChartAt: 0 };
+  const detail = {
+    secid: null, name: null, period: 'trend', busy: false, lastChartAt: 0,
+    lastInteractAt: 0   // 用户最后一次缩放/拖动的时刻，用于避让自动刷新
+  };
 
   function periodById(id) {
     return CFG.periods.filter((p) => p.id === id)[0] || CFG.periods[1];
@@ -473,8 +496,25 @@
     $('#d-code').textContent = secid;
     $('#detail').hidden = false;
     detail.lastChartAt = 0;
+    detail.lastInteractAt = 0;
+    detail.pending = null;
+    detail.renderedKey = null;
     buildPeriodTabs();
+    bindDetailInteract();
     loadDetail();
+  }
+
+  /**
+   * 记录用户在图上的缩放 / 拖动动作。
+   * 自动刷新据此避让：正在看盘时不重绘，避免刚放大就被刷回原样。
+   */
+  function bindDetailInteract() {
+    const box = $('#d-chart');
+    if (!box || box.__dashInteract) return;
+    box.__dashInteract = true;
+    ['wheel', 'pointerdown', 'mousedown', 'touchstart'].forEach((ev) => {
+      box.addEventListener(ev, () => { detail.lastInteractAt = Date.now(); }, { passive: true, capture: true });
+    });
   }
 
   function closeDetail() {
@@ -540,48 +580,83 @@
     }
   }
 
-  async function loadDetail() {
-    if (!detail.secid || detail.busy) return;
+  /**
+   * 加载详情图表。
+   * silent=true 时不动 DOM 结构、不显示“加载中”占位，直接把新数据交给图表原地重绘，
+   * 这样缩放/平移状态不会被清掉，画面也不会闪一下变空白。
+   */
+  async function loadDetail(opts) {
+    if (!detail.secid) return;
+    // 上一次还没回来（东财超时那几秒）：记下这次请求，等它结束后补一次，
+    // 否则切了周期却被丢弃，图上会一直停在旧周期的内容
+    if (detail.busy) { detail.pending = opts || {}; return; }
+
+    const key = detail.secid + '|' + detail.period;
+    const p = periodById(detail.period) || { klt: 101 };
+    // 同一张图重绘时不铺“加载中”占位，避免闪白
+    const silent = !!(opts && opts.silent) && detail.renderedKey === key;
+
     detail.busy = true;
     const box = $('#d-chart');
-    const p = periodById(detail.period);
+    try {
+      // 头部与关键数据
+      const res = await safe(DS.fetchQuotes([{ secid: detail.secid, name: detail.name }]), null);
+      const q = res && res.data ? res.data[0] : null;
+      if (q && q.name) {
+        detail.name = q.name;
+        $('#d-name').textContent = q.name;
+      }
+      updateDetailHead(q);
+      renderStats(q);
 
-    // 头部与关键数据
-    const res = await safe(DS.fetchQuotes([{ secid: detail.secid, name: detail.name }]), null);
-    const q = res && res.data ? res.data[0] : null;
-    if (q && q.name) {
-      detail.name = q.name;
-      $('#d-name').textContent = q.name;
+      if (p.klt === 0) {
+        if (box && !silent) box.innerHTML = '<div class="empty">加载分时…</div>';
+        const t = await safe(DS.fetchTrends(detail.secid, q ? q.prevClose : null), null);
+        if (t && t.points && t.points.length) C.intraday(box, t.points, t.preClose);
+        else if (!silent) panelError(box, '分时数据暂不可用（东财 / 腾讯均无法访问）');
+      } else {
+        if (box && !silent) box.innerHTML = '<div class="empty">加载 K 线…</div>';
+        const [kl, fl] = await Promise.all([
+          safe(DS.fetchKline(detail.secid, p.klt, CFG.klineLimit), []),
+          safe(DS.fetchFlow(detail.secid, p.klt, CFG.klineLimit), [])
+        ]);
+        if (kl && kl.length) {
+          detail.view = C.candlestick(box, kl, { flows: fl || [], ma: CFG.klineMa, view: detail.view });
+          detail.renderedKey = key;
+        } else if (!silent) panelError(box, 'K 线数据暂不可用（东财 / 腾讯历史行情均无法访问）');
+      }
+      if (p.klt === 0) detail.renderedKey = key;
+    } catch (e) {
+      if (window.console) console.warn('[detail]', e);
+    } finally {
+      // 无论成功失败都要解锁，否则 busy 卡住后详情再也不会刷新
+      detail.busy = false;
+      detail.lastChartAt = Date.now();
     }
-    updateDetailHead(q);
-    renderStats(q);
 
-    if (p.klt === 0) {
-      if (box) box.innerHTML = '<div class="empty">加载分时…</div>';
-      const t = await safe(DS.fetchTrends(detail.secid, q ? q.prevClose : null), null);
-      if (t && t.points && t.points.length) C.intraday(box, t.points, t.preClose);
-      else panelError(box, '分时数据暂不可用（东财 / 腾讯均无法访问）');
-    } else {
-      if (box) box.innerHTML = '<div class="empty">加载 K 线…</div>';
-      const [kl, fl] = await Promise.all([
-        safe(DS.fetchKline(detail.secid, p.klt, CFG.klineLimit), []),
-        safe(DS.fetchFlow(detail.secid, p.klt, CFG.klineLimit), [])
-      ]);
-      if (kl && kl.length) {
-        detail.view = C.candlestick(box, kl, { flows: fl || [], ma: CFG.klineMa, view: detail.view });
-      } else panelError(box, 'K 线数据暂不可用（东财 / 腾讯历史行情均无法访问）');
-    }
-    detail.busy = false;
-    detail.lastChartAt = Date.now();
+    const pend = detail.pending;
+    detail.pending = null;
+    if (pend) loadDetail(pend);
   }
 
-  /** 详情图表节流重绘间隔：分时最勤、分钟 K 次之、日/周/月最松 */
+  /**
+   * 详情图表自动重绘间隔。
+   * 日 / 周 / 月 K 是慢变量，一天才多一根，自动刷新毫无意义却会打断看盘，
+   * 因此干脆不自动重绘（返回 Infinity），只在切周期、重开、点“立即刷新”时更新。
+   */
   function chartGap() {
     const p = periodById(detail.period);
     const klt = p ? p.klt : 101;
-    if (klt === 0) return 3000;       // 分时：3 秒
-    if (klt < 100) return 15000;     // 5/15/30/60 分钟 K：15 秒
-    return 15000;                    // 日 / 周 / 月 K：15 秒
+    if (klt === 0) return 3000;        // 分时：3 秒
+    if (klt < 100) return 60000;       // 5/15/30/60 分钟 K：60 秒
+    return Infinity;                   // 日 / 周 / 月 K：不自动刷新
+  }
+
+  /** 用户刚刚动过图，就再多等一会儿，别打断 */
+  function interactGuard() {
+    const p = periodById(detail.period);
+    const klt = p ? p.klt : 101;
+    return klt === 0 ? 8000 : 60000;
   }
 
   /* ==========================================================================
@@ -599,15 +674,24 @@
   }
 
   function anyMarketOpen() {
-    return CFG.indexGroups.some((g) => marketState(g) !== 'closed');
+    // 盘前/盘后/夜盘没有免费报价，按休市频率刷新即可，避免空转请求
+    return CFG.indexGroups.some((g) => {
+      const s = marketState(g);
+      return s === 'trading' || s === 'break';
+    });
   }
 
   function schedule() {
     clearTimeout(state.timer);
     let interval = anyMarketOpen() ? CFG.refresh.trading : CFG.refresh.closed;
-    // 详情弹窗开着时，盘后强制2分钟刷一次，交易时段保持5秒
+    // 详情弹窗只在看分时的时候提前到 5 秒；看 K 线时保持原节奏，
+    // 否则整页 5 秒重绘一次，刚拖好的视窗很快就被打断
     const overlay = $('#detail');
-    if (overlay && !overlay.hidden && detail.secid) interval = Math.min(interval, anyMarketOpen() ? 5000 : 120000);
+    if (overlay && !overlay.hidden && detail.secid) {
+      const p = periodById(detail.period);
+      const klt = p ? p.klt : 101;
+      if (klt === 0) interval = Math.min(interval, anyMarketOpen() ? 5000 : 120000);
+    }
     state.countdown = Math.round(interval / 1000);
     updateCountdown();
     state.timer = setInterval(() => {
@@ -631,7 +715,7 @@
     if (el) el.textContent = state.auto ? (state.countdown + 's 后刷新') : '已暂停';
   }
 
-  async function refreshAll() {
+  async function refreshAll(force) {
     if (state.loading) return;
     state.loading = true;
     const btn = $('#btn-refresh');
@@ -640,6 +724,11 @@
     const guard = (fn) => Promise.resolve().then(fn).catch((e) => {
       if (window.console) console.warn('[panel error]', e);
     });
+    const overlayOpen = (function () {
+      const o = $('#detail');
+      return !!(o && !o.hidden && detail.secid);
+    })();
+
     await Promise.all([
       guard(renderIndices),
       guard(renderRanks),
@@ -651,12 +740,15 @@
     state.loading = false;
     $('#last-update').textContent = nowStr();
 
-    // 详情面板开着时同步刷新头部与关键数据；图表按周期节流重绘，避免每次都闪一下
-    const overlay = $('#detail');
-    if (overlay && !overlay.hidden && detail.secid && state.quoteMap) {
+    // 详情面板开着时同步刷新头部与关键数据；图表按周期节流重绘，避免打断缩放/拖动
+    if (overlayOpen && state.quoteMap) {
       const q = state.quoteMap[detail.secid];
       if (q) { updateDetailHead(q); renderStats(q); }
-      if (!detail.busy && Date.now() - (detail.lastChartAt || 0) > chartGap()) loadDetail();
+      const gap = chartGap();
+      const idle = Date.now() - (detail.lastInteractAt || 0);
+      const due = force || (isFinite(gap) && Date.now() - (detail.lastChartAt || 0) > gap);
+      // 用户刚缩放/拖动过就先不动，除非是他自己点的“立即刷新”
+      if (!detail.busy && due && (force || idle > interactGuard())) loadDetail({ silent: !force });
     }
 
     if (btn) btn.classList.remove('loading');
@@ -679,7 +771,8 @@
   }
 
   function bindEvents() {
-    $('#btn-refresh').onclick = () => refreshAll();
+    // 手动刷新：连 K 线一起更新一次（静默重绘，不丢缩放）
+    $('#btn-refresh').onclick = () => refreshAll(true);
 
     $('#auto-refresh').onclick = function () {
       state.auto = !state.auto;
@@ -755,6 +848,8 @@
     bindTabs('#d-period', 'data-period', (v) => {
       detail.period = v;
       detail.view = null;
+      detail.lastInteractAt = 0;
+      detail.lastChartAt = 0;
       Array.prototype.forEach.call(document.querySelectorAll('#d-period [data-period]'), (b) => {
         b.classList.toggle('active', b.getAttribute('data-period') === v);
       });
