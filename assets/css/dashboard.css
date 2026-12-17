@@ -861,8 +861,10 @@ a:hover { text-decoration: underline; }
   .span-6, .span-4 { grid-column: span 12; }
   .layout { padding: 14px; gap: 12px; }
   .bar-row { grid-template-columns: 20px 78px 1fr 76px; }
-  .detail-body { flex-direction: column; }
-  .detail-stats { width: auto; border-left: 0; border-top: 1px solid var(--border); }
+  /* 窄屏改为纵向：图表按内容撑高，整块可滚动，避免图被压成一条缝 */
+  .detail-body { flex-direction: column; overflow: auto; }
+  .detail-chart { flex: none; overflow: visible; }
+  .detail-stats { width: auto; flex: none; border-left: 0; border-top: 1px solid var(--border); overflow: visible; }
   .detail-overlay { padding: 12px; }
 }
 @media (max-width: 640px) {
