@@ -641,22 +641,25 @@
 
   /**
    * 详情图表自动重绘间隔。
-   * 日 / 周 / 月 K 是慢变量，一天才多一根，自动刷新毫无意义却会打断看盘，
-   * 因此干脆不自动重绘（返回 Infinity），只在切周期、重开、点“立即刷新”时更新。
+   * 日 / 周 / 月 K 是慢变量，一天才多一根，5 秒一刷纯属打断看盘：
+   * 打开时取一次新数据，之后只在「你 3 分钟没动过图」时静默补一次，
+   * 保证看着的不是几小时前的旧柱子，也不会在缩放/拖动时突然重画。
    */
   function chartGap() {
     const p = periodById(detail.period);
     const klt = p ? p.klt : 101;
     if (klt === 0) return 3000;        // 分时：3 秒
     if (klt < 100) return 60000;       // 5/15/30/60 分钟 K：60 秒
-    return Infinity;                   // 日 / 周 / 月 K：不自动刷新
+    return 180000;                     // 日 / 周 / 月 K：3 分钟静默补一次
   }
 
   /** 用户刚刚动过图，就再多等一会儿，别打断 */
   function interactGuard() {
     const p = periodById(detail.period);
     const klt = p ? p.klt : 101;
-    return klt === 0 ? 8000 : 60000;
+    if (klt === 0) return 8000;
+    if (klt < 100) return 60000;
+    return 180000;                     // 日 / 周 / 月 K：手离开 3 分钟后才允许补一次
   }
 
   /* ==========================================================================
@@ -846,6 +849,11 @@
 
     // 周期切换
     bindTabs('#d-period', 'data-period', (v) => {
+      // 再点一次当前周期 = 手动“更新一次”，静默重绘，缩放位置不丢
+      if (v === detail.period && detail.renderedKey === (detail.secid + '|' + v)) {
+        loadDetail({ silent: true });
+        return;
+      }
       detail.period = v;
       detail.view = null;
       detail.lastInteractAt = 0;
@@ -864,6 +872,16 @@
       overlay.addEventListener('click', (e) => { if (e.target === overlay) closeDetail(); });
     }
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeDetail(); closeFlowHistory(); } });
+
+    // 从别的标签页切回来：日/周/月K 若是 1 分钟前的数据，静默补一次，保证当下看到的是新的
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      const o = $('#detail');
+      if (!o || o.hidden || !detail.secid) return;
+      const p = periodById(detail.period);
+      const stale = Date.now() - (detail.lastChartAt || 0) > 60000;
+      if (p && p.klt >= 100 && detail.renderedKey && stale && !detail.busy) loadDetail({ silent: true });
+    });
 
     // 温度计：成交额 / 成交量历史弹窗
     const breadthBox = $('#breadth-box');
