@@ -54,10 +54,11 @@ window.DASH_CONFIG = {
     tvScan: 'https://scanner.tradingview.com/global/scan'
   },
 
-  /* ---------- 反代注入 ----------
-   * 分享链接里加 ?proxy=https://你的.workers.dev ，
-   * 所有东财请求自动走反代（解决别人宽带污染 push2.eastmoney.com 的问题）。
-   * 例：https://你的.github.io/stock-dashboard/?proxy=https://xxx.workers.dev
+  /* ---------- 中转节点 ----------
+   * 默认通过 Cloudflare Pages 中转取东财 + TradingView 数据（见文件末尾的注入逻辑）。
+   * 可用 URL 参数覆盖：
+   *   ?proxy=https://你的中转地址   换一个中转
+   *   ?proxy=off                    完全不走中转，直连各数据源
    */
 
   /* ---------- 指数分组 ----------
@@ -213,21 +214,37 @@ window.DASH_CONFIG = {
   }
 };
 
-/* ---------- 反代注入（在对象定义完后执行） ----------
- * 分享链接里加 ?proxy=https://你的.workers.dev ，
- * 所有东财请求自动走反代，绕过别人宽带对 push2.eastmoney.com 的污染
+/* ---------- 中转注入（在对象定义完后执行） ----------
+ * 为什么需要中转：
+ *   - 东财 push2 / push2his 在部分国内宽带会被直接重置，直连拿不到数据
+ *   - TradingView（scanner.tradingview.com）在国内直连不通，日韩指数只能靠它兜底
+ * 中转节点是 Cloudflare Pages Function（*.pages.dev）：
+ *   实测不开代理也能直连；同一份逻辑部署在 *.workers.dev 则会被按域名拦截，不可用。
+ * 行为：
+ *   - 所有 eastmoney.com 端点改写为「中转地址 + 原路径」（仍是 JSONP，页面用 <script> 取）
+ *   - tvScan 改写为「中转地址 + /tv」，直连地址保留在 tvScanDirect 里做兜底
+ *   - ?proxy=off 关闭中转；?proxy=https://xxx 指定其它中转
  */
 (function () {
+  const DEFAULT_RELAY = 'https://stock-dash-relay-0921.pages.dev';
   try {
     const u = new URL(location.href);
-    const p = u.searchParams.get('proxy');
-    if (!p) return;
+    const raw = u.searchParams.get('proxy');
+    const off = raw !== null && /^(off|0|false|direct|none|)$/i.test(raw.trim());
+    const picked = raw && /^https?:\/\//i.test(raw.trim()) ? raw.trim() : DEFAULT_RELAY;
+    const base = off ? '' : picked.replace(/\/$/, '');
+
     const C = window.DASH_CONFIG;
+    C.proxyBase = base;
+    C.tvScanDirect = C.endpoints.tvScan;      // 直连 TradingView，中转不可用时兜底
+    if (!base) return;
+
     Object.keys(C.endpoints).forEach((k) => {
       const v = C.endpoints[k];
       if (typeof v === 'string' && v.indexOf('eastmoney.com') > -1) {
-        C.endpoints[k] = v.replace(/^https:\/\/[^/]+\.eastmoney\.com/, p.replace(/\/$/, ''));
+        C.endpoints[k] = v.replace(/^https:\/\/[^/]+\.eastmoney\.com/, base);
       }
     });
+    C.endpoints.tvScan = base + '/tv';
   } catch (e) {}
 })();

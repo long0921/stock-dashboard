@@ -940,8 +940,12 @@
   function bindHealth() {
     DS.onHealth((h) => {
       const map = { em: '东方财富', tx: '腾讯行情', sina: '新浪快讯', sinaGlobal: '新浪全球指数', tv: 'TradingView' };
-      const html = Object.keys(h).map((k) =>
+      let html = Object.keys(h).map((k) =>
         '<span class="chip src"><span class="dot ' + h[k] + '"></span>' + map[k] + '</span>').join('');
+      // 走了中转节点时标出来（东财 / TradingView 的请求都经由它）
+      if (CFG.proxyBase) {
+        html = '<span class="chip src" title="' + C.escapeHtml(CFG.proxyBase) + '">中转</span>' + html;
+      }
       $('#health-bar').innerHTML = html;
 
       // 主源不通时把影响说清楚，避免误以为看板坏了

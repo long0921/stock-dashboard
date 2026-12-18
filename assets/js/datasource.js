@@ -23,6 +23,9 @@
     const h = hostOf(url);
     if (h) list.push(h);
     fallbacks.forEach((x) => { if (list.indexOf(x) === -1) list.push(x); });
+    // 配了中转节点时只留「中转 + 1 个直连节点」：
+    // 直连东财在国内宽带会被重置 / 挂起，全都参与竞速只会白占连接、把出数拖慢
+    if (CFG.proxyBase && list.length > 2) list.length = 2;
     return list;
   }
 
@@ -59,13 +62,19 @@
     const v = parseInt(localStorage.getItem('dash-em-skip') || '0', 10);
     if (v && Date.now() < v) emSkipUntil = v;
   } catch (e) { /* 忽略 */ }
+  // 配了中转节点时，之前因为「直连东财不通」而落盘的熔断时间不再适用，
+  // 否则打开页面会白白跳过 60 秒东财，而中转其实一开始就是通的
+  if (CFG.proxyBase) emSkipUntil = 0;
   function tripEM(cooldown) {
     emSkipUntil = Date.now() + cooldown;
     try { localStorage.setItem('dash-em-skip', String(emSkipUntil)); } catch (e) { /* 忽略 */ }
   }
 
   async function jsonpAnywhere(hosts, path, query, timeout) {
-    const per = Math.max(1200, Math.min(timeout || 3000, 3000));
+    // 中转节点比直连多一跳（Cloudflare 边缘 -> 东财），实测 1.5~4s，
+    // 所以走中转时把单次超时上限从 3s 放宽到 6s，否则会误判成「全部节点不可用」
+    const cap = CFG.proxyBase ? 6000 : 3000;
+    const per = Math.max(1200, Math.min(timeout || 3000, cap));
     const order = hosts.slice();
     const pref = hostRank[path];
     if (pref) {
@@ -404,28 +413,41 @@
    * - TradingView 的 scanner 会回显 Origin（跨域可用），但只接受「简单请求」：
    *   Content-Type 必须用 text/plain，发 application/json 会触发 OPTIONS 预检并因 allow-headers
    *   不含 content-type 而失败
-   * - tradingview.com 在国内被拦，需要本机开着代理；不通时连接会快速失败，不会拖慢页面
+   * - tradingview.com 在国内被拦，需要本机开着代理；所以默认先走中转节点（/tv），
+   *   中转不通再试直连（海外网络 / 开着代理时直连可用）
    */
   async function fetchTVQuotes(items) {
     const withTv = items.filter((i) => i.tv);
     if (!withTv.length) return [];
     const cols = ['close', 'change', 'change_abs', 'open', 'high', 'low', 'update_mode', 'name', 'description'];
     const body = JSON.stringify({ symbols: { tickers: withTv.map((i) => i.tv) }, columns: cols });
-    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 6000);
-    let res;
-    try {
-      res = await fetch(CFG.endpoints.tvScan, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-        body: body,
-        signal: ctrl ? ctrl.signal : undefined,
-        cache: 'no-store'
-      });
-    } finally {
-      clearTimeout(timer);
+
+    const urls = [CFG.endpoints.tvScan];
+    if (CFG.tvScanDirect && CFG.tvScanDirect !== CFG.endpoints.tvScan) urls.push(CFG.tvScanDirect);
+
+    let res = null;
+    let lastErr = null;
+    for (let k = 0; k < urls.length; k++) {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 6000);
+      try {
+        const r = await fetch(urls[k], {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: body,
+          signal: ctrl ? ctrl.signal : undefined,
+          cache: 'no-store'
+        });
+        if (r.ok) { res = r; break; }
+        lastErr = new Error('TradingView ' + r.status + ' @ ' + urls[k]);
+      } catch (e) {
+        lastErr = e;
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    if (!res.ok) throw new Error('TradingView ' + res.status);
+    if (!res) throw lastErr || new Error('TradingView 不可用');
+
     const j = await res.json();
     const byTicker = {};
     ((j && j.data) || []).forEach((row) => { if (row && row.s) byTicker[row.s] = row.d || []; });
@@ -960,6 +982,15 @@
         q: 'secid=1.000001&klt=101&fqt=1&lmt=1&fields1=f1&fields2=f51' },
       { group: '腾讯行情', hosts: ['https://qt.gtimg.cn', 'https://web.ifzq.gtimg.cn'], path: '', q: '' }
     ];
+    // 配了中转节点时把它排在最前面，方便一眼看出「中转通 / 直连不通」
+    if (CFG.proxyBase) {
+      groups.unshift({
+        group: '中转节点',
+        hosts: [CFG.proxyBase],
+        path: '/api/qt/clist/get',
+        q: 'pn=1&pz=1&fid=f3&po=1&fs=m:1+t:2&fields=f12,f14'
+      });
+    }
     const out = [];
     await Promise.all(groups.map(async (g) => {
       await Promise.all(g.hosts.map(async (h) => {
