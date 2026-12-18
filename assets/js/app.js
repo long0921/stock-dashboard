@@ -939,7 +939,7 @@
 
   function bindHealth() {
     DS.onHealth((h) => {
-      const map = { em: '东方财富', tx: '腾讯行情', sina: '新浪快讯', sinaGlobal: '新浪全球指数' };
+      const map = { em: '东方财富', tx: '腾讯行情', sina: '新浪快讯', sinaGlobal: '新浪全球指数', tv: 'TradingView' };
       const html = Object.keys(h).map((k) =>
         '<span class="chip src"><span class="dot ' + h[k] + '"></span>' + map[k] + '</span>').join('');
       $('#health-bar').innerHTML = html;
@@ -948,7 +948,9 @@
       const hint = $('#source-hint');
       if (!hint) return;
       if (h.em === 'error') {
-        hint.textContent = '主源不通：日韩指数 / 板块资金流不可用';
+        hint.textContent = h.tv === 'ok'
+          ? '主源不通：板块资金流不可用（日韩指数已由 TradingView 补齐）'
+          : '主源不通：日韩指数 / 板块资金流不可用';
         hint.className = 'status-text warn';
       } else if (h.em === 'ok') {
         hint.textContent = '';

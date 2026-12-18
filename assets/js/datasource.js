@@ -6,7 +6,7 @@
 
 (function () {
   const CFG = window.DASH_CONFIG;
-  const health = { em: 'unknown', tx: 'unknown', sina: 'unknown', sinaGlobal: 'unknown' };
+  const health = { em: 'unknown', tx: 'unknown', sina: 'unknown', sinaGlobal: 'unknown', tv: 'unknown' };
   const listeners = [];
   let seq = 0;
 
@@ -398,6 +398,61 @@
     }).filter((q) => q && q.price !== null);
   }
 
+  /**
+   * TradingView 扫描接口（日韩指数兜底）
+   * - 东财 push2 在国内宽带被重置，海外节点访问也返回 502；新浪 hq.sinajs.cn 需要 sina 域名的 Referer
+   * - TradingView 的 scanner 会回显 Origin（跨域可用），但只接受「简单请求」：
+   *   Content-Type 必须用 text/plain，发 application/json 会触发 OPTIONS 预检并因 allow-headers
+   *   不含 content-type 而失败
+   * - tradingview.com 在国内被拦，需要本机开着代理；不通时连接会快速失败，不会拖慢页面
+   */
+  async function fetchTVQuotes(items) {
+    const withTv = items.filter((i) => i.tv);
+    if (!withTv.length) return [];
+    const cols = ['close', 'change', 'change_abs', 'open', 'high', 'low', 'update_mode', 'name', 'description'];
+    const body = JSON.stringify({ symbols: { tickers: withTv.map((i) => i.tv) }, columns: cols });
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 6000);
+    let res;
+    try {
+      res = await fetch(CFG.endpoints.tvScan, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: body,
+        signal: ctrl ? ctrl.signal : undefined,
+        cache: 'no-store'
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!res.ok) throw new Error('TradingView ' + res.status);
+    const j = await res.json();
+    const byTicker = {};
+    ((j && j.data) || []).forEach((row) => { if (row && row.s) byTicker[row.s] = row.d || []; });
+    return withTv.map((i) => {
+      const d = byTicker[i.tv];
+      if (!d) return null;
+      const price = num(d[0]);
+      if (price === null) return null;
+      const change = num(d[2]);
+      return {
+        secid: i.secid,
+        code: i.secid.split('.')[1],
+        market: null,
+        name: i.name || d[7] || '',
+        price: price,
+        change: change,
+        pct: num(d[1]),
+        high: num(d[4]), low: num(d[5]), open: num(d[3]),
+        prevClose: change !== null ? price - change : null,
+        volume: null, amount: null,
+        turnover: null, volumeRatio: null,
+        netFlow: null, superFlow: null, bigFlow: null, midFlow: null, smallFlow: null,
+        flowPct: null, source: 'tv'
+      };
+    }).filter((q) => q && q.price !== null);
+  }
+
   /* ---------------- 行情快照缓存 ----------------
    * 东财节点在本地宽带上频繁被重置，某轮拿不到的代码沿用它上一次的报价，
    * 并打上 stale 标记（界面据此显示“延迟”而不是整块变“--”）
@@ -497,7 +552,22 @@
       setHealth('tx', 'error');
     }
 
-    // 4) 腾讯仍缺的（主要是日韩指数）-> 新浪全球指数兜底
+    // 4) 腾讯仍缺的（主要是日韩指数）-> TradingView 扫描接口
+    let tvUsed = false;
+    const tvMissing = items.filter((i) => !got[i.secid] && i.tv);
+    if (tvMissing.length) {
+      try {
+        const tv = await fetchTVQuotes(tvMissing);
+        setHealth('tv', 'ok');
+        if (tv.length) tvUsed = true;
+        tv.forEach((q) => { if (q.secid) got[q.secid] = q; });
+        putQuotes(tv);
+      } catch (e) {
+        setHealth('tv', 'error');
+      }
+    }
+
+    // 5) 仍未缺的 -> 新浪全球指数兜底（Referer 校验常常 403，只作最后尝试）
     const stillMissing = items.filter((i) => !got[i.secid] && i.sinaCode);
     if (stillMissing.length) {
       try {
@@ -512,7 +582,7 @@
     const staleAt = fillStale(got, items);
     const all = Object.keys(got).map((k) => got[k]);
     if (!all.length) throw new Error('全部行情源不可用');
-    return { data: all, source: emReachable ? 'em' : 'tx', staleAt: staleAt };
+    return { data: all, source: emReachable ? 'em' : (tvUsed ? 'tv' : 'tx'), staleAt: staleAt };
   }
 
   /* ==========================================================================
